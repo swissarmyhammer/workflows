@@ -147,6 +147,42 @@ The `swift-test` action reads that warning and fails the step. Both jobs of
 `swift-ci.yaml` use the action, so a selector that names a target which was
 renamed away fails the job.
 
+## `swift test` exits 0 when it loses a summary line
+
+SwiftPM 6.4 reads the output of each test process in chunks of at most 4096
+bytes, and decodes each chunk by itself. When a chunk ends inside a multi-byte
+UTF-8 character, the decode fails and SwiftPM drops the chunk with no notice.
+A full chunk occurs when SwiftPM reads late, as on a runner under load. Swift
+Testing starts each line with a multi-byte symbol, so the cut often falls
+inside a character. Then the summary line of a run, or a failure, is not in
+the log, and `swift test` still exits 0.
+
+The `swift-test` action reads the log after the run, and fails the step when:
+
+- A test run that started has no summary line (Swift Testing:
+  `Test run started.` and `Test run with N tests ... passed|failed after`;
+  XCTest: `Test Suite 'All tests'` or `'Selected tests'` `started` and
+  `passed|failed`).
+- A summary line has no run that started.
+- With no `filter` and no `skip`: the count of runs of each test library is
+  not the count of test targets in the manifest. `swift test` starts one
+  XCTest process and one Swift Testing process for each test target. A loss
+  that takes the end of one run and the start of the next leaves the other
+  runs paired, so only this count shows it. The action reads the count with
+  `swift package --ignore-lock dump-package` before the run.
+
+With a `filter` or a `skip`, SwiftPM starts no Swift Testing process when the
+selectors match only XCTest tests, so the action checks only the pairs.
+
+The check is `.github/actions/swift-test/check_swift_test_summaries.py`. It
+needs only `python3`, which is on each macOS runner. Every repository that
+calls `swift-ci.yaml` or the action gets the check, with no script of its
+own. To run its tests:
+
+```sh
+python3 -I tests/swift-test-summaries/test_swift_test_summaries.py
+```
+
 ## Keep the forensic files of the integration job
 
 Set `integration-artifacts-path` to the directory that the integration suite
@@ -178,6 +214,8 @@ runs `swift test` with no selectors.
 | `test-filter` | string | `""` | `--filter` selectors for the unit test job. Separate them with spaces or newlines. |
 | `test-skip` | string | `""` | `--skip` selectors for the unit test job. |
 | `test-no-parallel` | boolean | `false` | Give `--no-parallel` to the unit test job. |
+| `test-timeout-minutes` | number | `360` | Time limit of the `swift test` step of the unit job, in minutes. |
+| `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes, and the job uploads the samples as `test-hang-samples`. |
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
 | `integration-skip` | string | `""` | `--skip` selectors for the integration job. Setting this runs the job. |
 | `integration-no-parallel` | boolean | `false` | Give `--no-parallel` to the integration job. |
@@ -238,3 +276,7 @@ calling `swift-ci.yaml`.
 | `skip` | `""` | `--skip` selectors, separated by spaces or newlines. |
 | `no-parallel` | `"false"` | Set to `true` to give `--no-parallel`. |
 | `package-path` | `""` | Path given as `--package-path`. Leave empty to test the package in the working directory. |
+| `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills the processes. |
+
+The action fails the step when `swift test` fails, when the selectors match no
+test, and when the log lost the summary line of a test run (see above).

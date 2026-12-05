@@ -1,7 +1,9 @@
 name: Swift test
 description: >
   Runs `swift test` with the given test-target selectors, and fails the step
-  when the selectors matched no test at all.
+  when the selectors matched no test at all, or when the log lost the summary
+  line of a test run (SwiftPM 6.4 drops a chunk of test output that splits a
+  UTF-8 character, and `swift test` then exits 0 with a lost failure).
 
   Use this action directly from a repository that writes its own CI steps.
   The `swift-ci.yaml` reusable workflow in this repository calls the same
@@ -84,6 +86,20 @@ runs:
         set -- ${args[@]+"${args[@]}"}
         echo "::group::swift test $*"
 
+        # The count of test runs to expect: one run of each test library for
+        # each test target. Read it before the run, from the manifest only
+        # (`--ignore-lock`: no wait for the lock of the build folder). A run
+        # with selectors runs only some of the targets, so it has no count.
+        expected_runs=""
+        if [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
+          package_args=()
+          if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
+            package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
+          fi
+          expected_runs="$(swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package |
+            python3 -I -c 'import json, sys; print(sum(1 for target in json.load(sys.stdin)["targets"] if target["type"] == "test"))')"
+        fi
+
         log="$(mktemp)"
         sampler=""
         trap 'rm -f "$log"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
@@ -123,3 +139,12 @@ runs:
           echo "::error::swift test $* matched no test case: this run measured nothing"
           exit 1
         fi
+
+        # SwiftPM 6.4 decodes each 4096-byte read of a test process by itself
+        # and drops a read that splits a UTF-8 character. Under load that can
+        # take the summary line of a run, and a failure with it, while
+        # `swift test` exits 0. Fail when a run in the log has no summary, or
+        # when the count of runs is not the count of test targets.
+        check_args=("$log")
+        if [ -n "$expected_runs" ]; then check_args+=(--expected-runs "$expected_runs"); fi
+        python3 -I "$GITHUB_ACTION_PATH/check_swift_test_summaries.py" "${check_args[@]}"

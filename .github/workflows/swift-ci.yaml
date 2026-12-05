@@ -47,22 +47,21 @@ on:
         default: false
       test-timeout-minutes:
         description: >
-          Time limit, in minutes, of the plain `swift test` step of the unit
-          job. A hung run then fails at this limit in place of holding the
-          runner. Defaults to GitHub's own limit of a step, so a caller that
-          does not set it sees no change. It does not apply when a test-*
-          selector is set.
+          Time limit, in minutes, of the `swift test` step of the unit job. A
+          hung run then fails at this limit in place of holding the runner.
+          Defaults to GitHub's own limit of a step, so a caller that does not
+          set it sees no change.
         required: false
         type: number
         default: 360
       test-sample-after-minutes:
         description: >
-          When above 0, a plain `swift test` step still running after this many
-          minutes is taken as hung: it records a `sample` of each test process,
-          prints each call graph into the job log, kills the test processes so
-          the step fails at once, and the job uploads the samples as the
-          artifact test-hang-samples. Set it well above a normal test run and
-          below test-timeout-minutes. Defaults to 0, which samples nothing.
+          When above 0, a `swift test` step of the unit job still running
+          after this many minutes is taken as hung: it records a `sample` of
+          each test process, prints each call graph into the job log, kills
+          the test processes so the step fails at once, and the job uploads
+          the samples as the artifact test-hang-samples. Set it well above a
+          normal test run and below test-timeout-minutes. Defaults to 0, which samples nothing.
         required: false
         type: number
         default: 0
@@ -338,43 +337,26 @@ jobs:
       - name: Build (incl. tests)
         run: swift build --build-tests
 
-      # Two steps, and exactly one of them runs. A caller that passes none of
-      # the test-* selectors gets the plain `swift test` it has always got.
-      - name: Run tests
-        if: inputs.test-filter == '' && inputs.test-skip == '' && !inputs.test-no-parallel
-        timeout-minutes: ${{ inputs.test-timeout-minutes }}
+      # The runner's cores, memory and display state, beside any hang.
+      - name: Runner
         run: |
-          # The runner's cores, memory and display state, beside any hang.
-          echo "::group::Runner $RUNNER_NAME"
+          echo "runner: $RUNNER_NAME"
           echo "cores: $(sysctl -n hw.ncpu) ($(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null) performance), memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
           pmset -g 2>/dev/null | grep -Ei 'sleep|displaysleep' || true
           system_profiler SPDisplaysDataType 2>/dev/null | grep -Ei 'Resolution|Display Type|Online' || echo 'no display'
-          echo "::endgroup::"
-          # With test-sample-after-minutes set, a run still going at that point
-          # is hung: it records the stacks of its test processes, prints their
-          # call graphs into this log (an artifact upload can fail, the log
-          # stays), and kills them, so the job fails then rather than at the
-          # step's timeout.
-          sample_after='${{ inputs.test-sample-after-minutes }}'
-          if [ "$sample_after" -gt 0 ]; then
-            (
-              sleep $((sample_after * 60))
-              mkdir -p "$RUNNER_TEMP/test-hang-samples"
-              pids=$(pgrep -U "$(id -u)" -f 'swiftpm-testing-helper|xctest')
-              for pid in $pids; do
-                file="$RUNNER_TEMP/test-hang-samples/$pid.txt"
-                sample "$pid" 5 -file "$file" || true
-                echo "::group::Hung test process $pid ($(ps -o comm= -p "$pid" 2>/dev/null))"
-                sed -n '/^Call graph:/,/^Total number in stack/p' "$file" 2>/dev/null || true
-                echo "::endgroup::"
-              done
-              echo "::error::swift test still running after $sample_after minutes; sampled and killed its test processes"
-              for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done
-            ) &
-            sampler=$!
-            trap 'kill "$sampler" 2>/dev/null || true' EXIT
-          fi
-          swift test
+
+      # One step for each caller: with no test-* selector it is the plain
+      # `swift test`. The action also fails the step when the selectors match
+      # no test, and when the log lost the summary line of a test run, which
+      # SwiftPM 6.4 can do under load while `swift test` exits 0.
+      - name: Run tests
+        timeout-minutes: ${{ inputs.test-timeout-minutes }}
+        uses: swissarmyhammer/workflows/.github/actions/swift-test@main
+        with:
+          filter: ${{ inputs.test-filter }}
+          skip: ${{ inputs.test-skip }}
+          no-parallel: ${{ inputs.test-no-parallel }}
+          sample-after-minutes: ${{ inputs.test-sample-after-minutes }}
 
       - name: Upload the hang samples
         if: always() && inputs.test-sample-after-minutes > 0
@@ -386,14 +368,6 @@ jobs:
           if-no-files-found: ignore
           # The stacks are in the log too; the files are for the next look only.
           retention-days: 1
-
-      - name: Run the selected tests
-        if: inputs.test-filter != '' || inputs.test-skip != '' || inputs.test-no-parallel
-        uses: swissarmyhammer/workflows/.github/actions/swift-test@main
-        with:
-          filter: ${{ inputs.test-filter }}
-          skip: ${{ inputs.test-skip }}
-          no-parallel: ${{ inputs.test-no-parallel }}
 
       # The root build does not compile a nested integration package, so a
       # broken integration test would stay unseen between runs. Build the

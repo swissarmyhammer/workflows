@@ -1,0 +1,17 @@
+Test Suite 'Selected tests' started at 2026-12-05 12:05:55.015.
+Test Suite 'BTests.xctest' started at 2026-12-05 12:05:55.016.
+Test Suite 'BTests.xctest' passed at 2026-12-05 12:05:55.016.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-05 12:05:55.016.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-05 12:05:55.065.
+Test Suite 'ATests.xctest' started at 2026-12-05 12:05:55.065.
+Test Suite 'AT' started at 2026-12-05 12:05:55.065.
+Test Case '-[ATests.AT testA]' started.
+Test Case '-[ATests.AT testA]' passed (0.000 seconds).
+Test Suite 'AT' passed at 2026-12-05 12:05:55.066.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'ATests.xctest' passed at 2026-12-05 12:05:55.066.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' passed at 2026-12-05 12:05:55.066.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.001) seconds

@@ -1,0 +1,23 @@
+Test Suite 'All tests' started at 2026-12-05 12:05:53.737.
+Test Suite 'All tests' passed at 2026-12-05 12:05:53.738.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'All tests' started at 2026-12-05 12:05:53.802.
+Test Suite 'ATests.xctest' started at 2026-12-05 12:05:53.803.
+Test Suite 'AT' started at 2026-12-05 12:05:53.803.
+Test Case '-[ATests.AT testA]' started.
+Test Case '-[ATests.AT testA]' passed (0.007 seconds).
+Test Suite 'AT' passed at 2026-12-05 12:05:53.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'ATests.xctest' passed at 2026-12-05 12:05:53.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'All tests' passed at 2026-12-05 12:05:53.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Test b() started.
+􁁛  Test b() passed after 0.001 seconds.
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.
