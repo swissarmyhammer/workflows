@@ -590,19 +590,6 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          ruby --version
-
-      # The project generators call the `xcodeproj` gem. A gem is per user, so
-      # this installs it into the user gem directory when the runner has none.
-      - name: Install the xcodeproj gem when the runner has none
-        run: |
-          if ruby -e 'require "xcodeproj"' 2>/dev/null; then
-            echo "The xcodeproj gem is available."
-          else
-            echo "The xcodeproj gem is absent. Installing it; this runs one time per runner."
-            gem install --user-install xcodeproj
-            ruby -e 'require "xcodeproj"'
-          fi
 
       # XCUIApplication activates the app only in the console session with the
       # screen unlocked. This stops the leg at once when either is not so.
