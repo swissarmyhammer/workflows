@@ -1,0 +1,67 @@
+name: Swift dependencies
+description: >
+  Gets the dependencies of a Swift package fast, and within a time limit.
+
+  First it keeps one bare copy of each repository in `mirrors` on the runner,
+  outside every work tree, and tells git (through the `GIT_CONFIG_*`
+  variables, for the rest of the job) to read that copy in place of the URL.
+  SwiftPM clones the submodules of a dependency again in each new build tree;
+  with the copy, that clone links local files and takes seconds.
+
+  Then it runs `swift package resolve` with a time limit, and one more time
+  when the first attempt fails or reaches the limit. The build that follows
+  thus fetches nothing, and a transfer that stops costs one attempt, not the
+  run.
+
+  Use this action directly from a repository that writes its own CI steps.
+  The `swift-ci.yaml` reusable workflow in this repository calls the same
+  action before each build.
+
+inputs:
+  package-path:
+    description: >
+      Path to the package to resolve, passed to `swift package resolve` as
+      `--package-path`. Leave empty to resolve the package in the working
+      directory.
+    required: false
+    default: ""
+  attempt-timeout-minutes:
+    description: >
+      Time limit, in minutes, of each of the two attempts of
+      `swift package resolve`.
+    required: false
+    default: "10"
+  mirrors:
+    description: >
+      URLs of the git repositories to keep a local copy of, separated by
+      spaces or by newlines. Name a repository here when it is large and a
+      dependency has it as a submodule. Leave empty to keep no copy.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Keep the local copies of the large repositories
+      if: inputs.mirrors != ''
+      shell: bash
+      env:
+        SWIFT_DEPENDENCIES_MIRRORS: ${{ inputs.mirrors }}
+      run: |
+        set -euo pipefail
+        # The unquoted variable splits the URLs on spaces, tabs and newlines.
+        set -f
+        # `exec`: the script is then the process of the step, so it gets the
+        # signal of a cancelled run and ends the process group it started.
+        exec python3 -I "$GITHUB_ACTION_PATH/swift_dependencies.py" mirror $SWIFT_DEPENDENCIES_MIRRORS
+
+    - name: Resolve the dependencies
+      shell: bash
+      env:
+        SWIFT_DEPENDENCIES_PACKAGE_PATH: ${{ inputs.package-path }}
+        SWIFT_DEPENDENCIES_ATTEMPT_MINUTES: ${{ inputs.attempt-timeout-minutes }}
+      run: |
+        set -euo pipefail
+        exec python3 -I "$GITHUB_ACTION_PATH/swift_dependencies.py" resolve \
+          --package-path "$SWIFT_DEPENDENCIES_PACKAGE_PATH" \
+          --attempt-minutes "$SWIFT_DEPENDENCIES_ATTEMPT_MINUTES"

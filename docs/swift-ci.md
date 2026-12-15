@@ -1,7 +1,7 @@
 # Swift CI
 
-Reference for `.github/workflows/swift-ci.yaml` and
-`.github/actions/swift-test`.
+Reference for `.github/workflows/swift-ci.yaml`, `.github/actions/swift-test`
+and `.github/actions/swift-dependencies`.
 
 ## The test contract
 
@@ -183,6 +183,52 @@ own. To run its tests:
 python3 -I tests/swift-test-summaries/test_swift_test_summaries.py
 ```
 
+## Dependencies: fast, and within a time limit
+
+SwiftPM gets each dependency with git. In each new checkout of a dependency it
+also clones the submodules of that dependency from the network, so each build
+tree of each package (`.build` and `IntegrationTests/.build`) clones them
+again. Two things can then hold a runner:
+
+- A transfer that stops. The workflow sets `GIT_HTTP_LOW_SPEED_LIMIT=1000` and
+  `GIT_HTTP_LOW_SPEED_TIME=60`, so git ends a transfer that gets fewer than
+  1000 bytes each second for 60 seconds. This also ends a clone that
+  `git submodule update` starts.
+- A transfer that is slow. A runner received llama.cpp (540 MB, the submodule
+  of llama-cpp-swift) at 230 KB each second, which is 40 minutes for each new
+  tree. That is above the low-speed limit, so git does not end it.
+
+Before each build, both jobs of `swift-ci.yaml` call the `swift-dependencies`
+action, which does two things:
+
+1. It keeps one bare copy of each repository in `dependency-mirrors` on the
+   runner, in `~/Library/Caches/swissarmyhammer-ci/git-mirrors`, and tells git
+   to read that copy in place of the URL for the rest of the job
+   (`url.<copy>.insteadOf` through the `GIT_CONFIG_*` variables). A clone from
+   a local path links the object files, so the submodule clone takes seconds
+   and a new tree adds no disk use. The first job on a runner makes the copy:
+   from a clone that a build tree of the runner already has, or else from the
+   network. Each later job fetches only what is new, with a limit of 5
+   minutes. A fetch that fails keeps the copy and the job continues. A lock
+   lets one job at a time change a copy, so two jobs on one machine are safe.
+2. It runs `swift package resolve` with a limit of `resolve-timeout-minutes`,
+   and one more time when the first attempt fails or reaches the limit. The
+   log shows the time of each attempt.
+
+The build step that follows fetches nothing, and has a limit of
+`build-timeout-minutes`.
+
+To add a repository to `dependency-mirrors`, measure first: a copy pays when
+the repository is large and is a submodule of a dependency. The submodules of
+the callers today are llama.cpp (535 MB), mlx (73 MB), SQLiteLib (28 MB),
+tree-sitter-swift (18 MB) and mlx-c (6 MB). Only llama.cpp is in the default.
+
+To run the tests of the action:
+
+```sh
+python3 -I tests/swift-dependencies/test_swift_dependencies.py
+```
+
 ## Keep the forensic files of the integration job
 
 Set `integration-artifacts-path` to the directory that the integration suite
@@ -223,7 +269,10 @@ runs `swift test` with no selectors.
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
-| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. The workflow also sets `GIT_HTTP_LOW_SPEED_LIMIT=1000` and `GIT_HTTP_LOW_SPEED_TIME=60`, thus a git transfer of a dependency that gets no data fails after 60 seconds. |
+| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
+| `resolve-timeout-minutes` | number | `10` | Time limit of one attempt of `swift package resolve`, in minutes. Each package gets two attempts before its build. |
+| `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
+| `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
 | `integration-artifacts-path` | string | `""` | Path that the integration job uploads as an artifact after the tests. Setting this keeps the forensic files of a failed run. |
 | `example-targets` | string | `""` | Names of more executable targets to build one by one. |
 | `docc-target` | string | `""` | Name of a library target to build a DocC catalog for. |
@@ -280,3 +329,25 @@ calling `swift-ci.yaml`.
 
 The action fails the step when `swift test` fails, when the selectors match no
 test, and when the log lost the summary line of a test run (see above).
+
+## The `swift-dependencies` action
+
+Use this action directly, before the build, if your repository writes its own
+CI steps instead of calling `swift-ci.yaml`.
+
+```yaml
+      - uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          package-path: IntegrationTests
+          mirrors: https://github.com/ggml-org/llama.cpp.git
+```
+
+| Input | Default | Use |
+| --- | --- | --- |
+| `package-path` | `""` | Path given to `swift package resolve` as `--package-path`. Leave empty to resolve the package in the working directory. |
+| `attempt-timeout-minutes` | `"10"` | Time limit of each of the two attempts of `swift package resolve`, in minutes. |
+| `mirrors` | `""` | URLs of the git repositories to keep a local copy of, separated by spaces or newlines. |
+
+The action fails the step only when `swift package resolve` fails two times. A
+local copy that cannot be made or refreshed is a warning, and git then reads
+the network.

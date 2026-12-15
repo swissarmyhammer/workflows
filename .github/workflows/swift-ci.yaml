@@ -292,12 +292,46 @@ on:
         required: false
         type: number
         default: 180
+      resolve-timeout-minutes:
+        description: >
+          Time limit, in minutes, of one attempt to get the dependencies of a
+          package with `swift package resolve`. Each job resolves each
+          package before it builds, and tries one more time when the first
+          attempt fails or reaches this limit. A transfer that stops thus
+          costs one attempt, not the run.
+        required: false
+        type: number
+        default: 10
+      build-timeout-minutes:
+        description: >
+          Time limit, in minutes, of each build step: the root build, the
+          build of the nested integration package, the root products, the
+          example targets and DocC. The dependencies are resolved before the
+          build, so this is the time to compile. The slowest green build of
+          the callers took 21 minutes.
+        required: false
+        type: number
+        default: 40
+      dependency-mirrors:
+        description: >
+          URLs of the large git repositories that each runner keeps one local
+          copy of, separated by spaces or by newlines. SwiftPM clones the
+          submodules of a dependency again in each new build tree; with the
+          copy, that clone links local files and takes seconds. The default
+          is llama.cpp, 540 MB, the submodule of llama-cpp-swift, which a
+          runner received at 230 KB each second: 40 minutes for each tree.
+          Set to '' to keep no copy.
+        required: false
+        type: string
+        default: https://github.com/ggml-org/llama.cpp.git
 
 # SwiftPM uses git to get each dependency and its submodules. A git transfer
 # that receives no data waits with no limit, and the job then holds the
 # runner for hours. These values stop a git transfer that is slower than
 # 1000 bytes each second for 60 seconds, thus the step fails in place of a
-# hang.
+# hang. They do not stop a transfer that is slow: a clone of llama.cpp at 230
+# KB each second held a runner for 40 minutes. The swift-dependencies action
+# and the time limit of each build step are the answer to that one.
 #
 # SwiftPM fetches each dependency into its cache repository, then copies that
 # repository into .build. After each fetch, git starts `git maintenance run
@@ -334,7 +368,18 @@ jobs:
       - name: Clean build directory
         run: rm -rf .build
 
+      # Before each build: a local copy of each large repository, then
+      # `swift package resolve` with a time limit and one retry. The action
+      # limits the time of each process it starts, so the step has no limit
+      # of its own. The build then fetches nothing.
+      - name: Get the dependencies
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+          mirrors: ${{ inputs.dependency-mirrors }}
+
       - name: Build (incl. tests)
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: swift build --build-tests
 
       # The runner's cores, memory and display state, beside any hang.
@@ -372,14 +417,26 @@ jobs:
       # The root build does not compile a nested integration package, so a
       # broken integration test would stay unseen between runs. Build the
       # package on every run.
+      - name: Clean the build directory of the nested integration package
+        if: inputs.integration-package-path != ''
+        run: rm -rf '${{ inputs.integration-package-path }}/.build'
+
+      - name: Get the dependencies of the nested integration package
+        if: inputs.integration-package-path != ''
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          package-path: ${{ inputs.integration-package-path }}
+          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+          mirrors: ${{ inputs.dependency-mirrors }}
+
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        run: |
-          rm -rf '${{ inputs.integration-package-path }}/.build'
-          swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       - name: Build additional example targets
         if: inputs.example-targets != ''
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: |
           set -euo pipefail
           for target in ${{ inputs.example-targets }}; do
@@ -390,10 +447,12 @@ jobs:
 
       - name: DocC build
         if: inputs.docc-target != ''
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: swift package generate-documentation --target ${{ inputs.docc-target }} --warnings-as-errors
 
       - name: DocC documentation coverage
         if: inputs.docc-target != '' && inputs.docc-coverage-script != ''
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: |
           set -euo pipefail
           swift package generate-documentation --target ${{ inputs.docc-target }} \
@@ -436,17 +495,38 @@ jobs:
       - name: Clean build directory
         run: rm -rf .build
 
+      # The root package: the whole build on the paths with no nested
+      # package, and the root products beside a nested package.
+      - name: Get the dependencies
+        if: inputs.integration-package-path == '' || inputs.integration-root-products != ''
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+          mirrors: ${{ inputs.dependency-mirrors }}
+
       - name: Build tests
         if: inputs.integration-package-path == ''
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: swift build --build-tests
 
       # Building the nested package also compiles the root package, because
       # the nested package depends on it by a path.
+      - name: Clean the build directory of the nested integration package
+        if: inputs.integration-package-path != ''
+        run: rm -rf '${{ inputs.integration-package-path }}/.build'
+
+      - name: Get the dependencies of the nested integration package
+        if: inputs.integration-package-path != ''
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          package-path: ${{ inputs.integration-package-path }}
+          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+          mirrors: ${{ inputs.dependency-mirrors }}
+
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        run: |
-          rm -rf '${{ inputs.integration-package-path }}/.build'
-          swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       # The clean step above removed the root .build, and the nested package
       # build writes its products under the nested .build. Thus a product of
@@ -454,6 +534,7 @@ jobs:
       # the integration suite starts as a subprocess.
       - name: Build the root products the integration suite starts
         if: inputs.integration-root-products != ''
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: |
           set -euo pipefail
           for product in ${{ inputs.integration-root-products }}; do
