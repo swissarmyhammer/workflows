@@ -45,6 +45,21 @@ on:
         required: false
         type: boolean
         default: false
+      swift-error-backtraces:
+        description: >
+          Set to true to let Swift Testing record a backtrace for each thrown
+          Swift error, which is its own default. A test that fails on a
+          thrown error then shows where the error was thrown from. The
+          default here is false, because the record costs a stack walk and
+          one lock that all threads share for EVERY throw, also for a throw
+          that the code catches: a parallel run of code that throws often
+          (a decoder that probes types with `try?`) waits on that lock. One
+          suite of 3,879 tests took 121 s without the record and did not
+          finish in 1,000 s with it. Set it for the run that hunts such a
+          failure, then remove it.
+        required: false
+        type: boolean
+        default: false
       test-timeout-minutes:
         description: >
           Time limit, in minutes, of the `swift test` step of the unit job. A
@@ -347,6 +362,21 @@ env:
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: maintenance.autoDetach
   GIT_CONFIG_VALUE_0: "false"
+  # Swift Testing hooks `swift_willThrow` and records a backtrace for every
+  # thrown Swift error, caught or not, under one lock that all threads share.
+  # A parallel run of code that throws often waits on that lock: one suite
+  # took 121 s with the record off and did not finish in 1,000 s with it on.
+  # "0" turns the record off. What is lost: a test that fails on a thrown
+  # error does not show where the error was thrown from; the
+  # swift-error-backtraces input brings that back for one caller. Swift
+  # Testing reads the variable one time, before the first test, so it stands
+  # here, in the environment of every step of every job: `swift test` and
+  # `xcrun xctest` pass their environment to the test process.
+  SWT_SWIFT_ERROR_BACKTRACING_ENABLED: ${{ inputs.swift-error-backtraces && '1' || '0' }}
+  # `xcodebuild` does not pass its environment to a test runner. It passes
+  # each TEST_RUNNER_<name> variable as <name>: this one is for the examples
+  # job.
+  TEST_RUNNER_SWT_SWIFT_ERROR_BACKTRACING_ENABLED: ${{ inputs.swift-error-backtraces && '1' || '0' }}
 
 jobs:
   test:

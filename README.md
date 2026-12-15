@@ -28,7 +28,7 @@ jobs:
 
 | File | Use |
 | --- | --- |
-| `.github/workflows/swift-ci.yaml` | Build and test a Swift package: a unit job, an opt-in integration job, and DocC gates. |
+| `.github/workflows/swift-ci.yaml` | Build and test a Swift package: a unit job, an opt-in integration job, and DocC gates. The tests run with Swift Testing's backtrace record for thrown errors off (`swift-error-backtraces: true` turns it on). |
 | `.github/workflows/ci.yaml` | Build, test, format and lint a Rust crate with cargo-nextest, rustfmt and clippy. |
 | `.github/actions/swift-test` | Run `swift test` with selectors, and fail a run that measured nothing. |
 | `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, and resolve the dependencies with a time limit and one retry. |

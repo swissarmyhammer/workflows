@@ -183,6 +183,47 @@ own. To run its tests:
 python3 -I tests/swift-test-summaries/test_swift_test_summaries.py
 ```
 
+## Thrown errors carry no backtrace
+
+Swift Testing hooks `swift_willThrow` and records a backtrace for every thrown
+Swift error, so that a test that fails on a thrown error can show where the
+error was thrown from. The record is made for each throw, also for one that
+the code catches (`try?`, `do`/`catch`), and each record walks the stack and
+takes one lock that all threads of the test process share.
+
+Code that throws often thus runs slowly in a parallel test run. A JSON decoder
+that probes each type with `try?` throws several times for each value. In
+FoundationModelsACPAgent about 45 of 76 threads of the test process stood
+blocked on that lock: the suite of 3,879 tests takes 121 s with the record
+off, and did not finish in 1,000 s with it on.
+
+`swift-ci.yaml` therefore sets `SWT_SWIFT_ERROR_BACKTRACING_ENABLED=0` in the
+environment of every job, and `TEST_RUNNER_SWT_SWIFT_ERROR_BACKTRACING_ENABLED=0`
+for the test runners that `xcodebuild` starts in the examples job. Swift
+Testing reads the variable one time, before the first test, so a test cannot
+set it for itself: only the process that starts the tests can.
+
+What is lost: a test that fails on a thrown error reports the error and the
+test, but not where the error was thrown from. A failed `#expect` or
+`#require` reports its source location as before. To get the backtraces for
+one caller, while that caller hunts such a failure:
+
+```yaml
+jobs:
+  ci:
+    uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
+    with:
+      swift-error-backtraces: true
+```
+
+The `swift-test` action sets nothing itself. A repository that calls the
+action from its own steps sets the variable in the `env:` of that step or of
+its job. The same holds for a local run:
+
+```sh
+SWT_SWIFT_ERROR_BACKTRACING_ENABLED=0 swift test
+```
+
 ## Dependencies: fast, and within a time limit
 
 SwiftPM gets each dependency with git. In each new checkout of a dependency it
@@ -260,6 +301,7 @@ runs `swift test` with no selectors.
 | `test-filter` | string | `""` | `--filter` selectors for the unit test job. Separate them with spaces or newlines. |
 | `test-skip` | string | `""` | `--skip` selectors for the unit test job. |
 | `test-no-parallel` | boolean | `false` | Give `--no-parallel` to the unit test job. |
+| `swift-error-backtraces` | boolean | `false` | Set to `true` to let Swift Testing record a backtrace for each thrown Swift error, so a test that fails on a thrown error shows where the error was thrown from. Off by default: see [Thrown errors carry no backtrace](#thrown-errors-carry-no-backtrace). |
 | `test-timeout-minutes` | number | `360` | Time limit of the `swift test` step of the unit job, in minutes. |
 | `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes, and the job uploads the samples as `test-hang-samples`. |
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
