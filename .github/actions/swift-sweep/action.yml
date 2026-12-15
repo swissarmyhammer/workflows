@@ -1,0 +1,24 @@
+name: Swift sweep
+description: >
+  Ends the SwiftPM processes that an earlier job left in the workspace of
+  this job. Use it as the first step of a job on a self-hosted runner.
+
+  The `swift-process` and `swift-test` actions end what they start, but a
+  step that the system kills with SIGKILL can end nothing. A `swift-test`
+  that stays alive holds the SwiftPM lock of its `.build` folder, and the
+  next job of that package on that runner then fails with "Another instance
+  of SwiftPM is already running".
+
+  The action looks only at `swift-build`, `swift-test`, `swift-package` and
+  `swiftpm-testing-helper` processes whose working directory or arguments
+  are inside `$GITHUB_WORKSPACE`, and which this job did not start. It prints
+  each one (process id, age, command line) and ends it by process id. A job
+  of another package on the same machine has another workspace, so its
+  processes are never touched. The step never fails.
+
+runs:
+  using: composite
+  steps:
+    - name: End the processes of an earlier job in this workspace
+      shell: bash
+      run: exec python3 -I "$GITHUB_ACTION_PATH/../swift-process/swift_process.py" sweep

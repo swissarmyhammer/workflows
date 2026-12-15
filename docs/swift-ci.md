@@ -257,7 +257,8 @@ action, which does two things:
    log shows the time of each attempt.
 
 The build step that follows fetches nothing, and has a limit of
-`build-timeout-minutes`.
+`build-timeout-minutes`. At that limit the step ends every process of the
+build: see [No process stays after a step](#no-process-stays-after-a-step).
 
 To add a repository to `dependency-mirrors`, measure first: a copy pays when
 the repository is large and is a submodule of a dependency. The submodules of
@@ -268,6 +269,62 @@ To run the tests of the action:
 
 ```sh
 python3 -I tests/swift-dependencies/test_swift_dependencies.py
+```
+
+## No process stays after a step
+
+A `swift test` that hangs, in a run that is then cancelled, stayed alive on a
+runner. GitHub's runner signals only the process of the step. The shell of the
+step ended, and `swift-test` with its `swiftpm-testing-helper` went to pid 1,
+where the runner's "Cleaning up orphan processes" does not look. One such pair
+lived three days with 98 GB and the SwiftPM lock of the `.build`
+folder of its package. Each later job of that package on that runner then
+failed in "Get the dependencies" with `Another instance of SwiftPM is already
+running`.
+
+**On cancel, and at a limit.** Each step of `swift-ci.yaml` that starts
+`swift build`, `swift test`, `swift package`, `xcrun xctest` or a script of
+the caller runs its command through `swift_process.py` (the `swift-process`,
+`swift-test` and `swift-dependencies` actions). The script is the process of
+the step, and starts the command in a session of its own, which is also its
+own process group. It ends every process of the command with SIGTERM and,
+5 seconds later, SIGKILL when:
+
+- the command reaches its time limit. The step fails with status 124, and the
+  log says which command reached the limit;
+- the run is cancelled, or the step or the job reaches a `timeout-minutes` of
+  GitHub. The runner sends SIGINT, 7.5 seconds later SIGTERM, and 2.5 seconds
+  later SIGKILL. The script starts on the first signal, and the second signal
+  waits until the processes have ended;
+- the process that started the script is gone, with no signal at all;
+- the command ends by itself and a process of it is still running.
+
+A process that makes a session of its own leaves the process group. Thus the
+script also reads the process table each 5 seconds, records each descendant
+of the command, and ends each recorded process that is still alive. It ends
+by process group id and by recorded process id, never by name. The same
+record gives the test processes that `test-sample-after-minutes` samples: the
+processes of this run only, not those of another job on the same machine.
+
+**At the start of a job.** The system can end the script itself with SIGKILL,
+and the script then ends nothing. So the first step of each job, the
+`swift-sweep` action, looks for what an earlier job left:
+
+- a process with the executable name `swift-build`, `swift-test`,
+  `swift-package` or `swiftpm-testing-helper`,
+- whose working directory or arguments are inside `$GITHUB_WORKSPACE`,
+- and which is not below the runner process of this job.
+
+It prints each one as a warning (process id, age, command line), looks again
+that the process id still names the same process, and ends it by process id:
+SIGTERM, then SIGKILL after 5 seconds. Two runner services on one Mac have
+two work folders, so a job of another package at the same moment is never
+touched. The step never fails.
+
+To run the tests of both:
+
+```sh
+python3 -I tests/swift-process/test_swift_process.py
 ```
 
 ## Keep the forensic files of the integration job
@@ -348,7 +405,7 @@ runs `swift test` with no selectors.
 | `test-skip` | string | `""` | `--skip` selectors for the unit test job. |
 | `test-no-parallel` | boolean | `false` | Give `--no-parallel` to the unit test job. |
 | `swift-error-backtraces` | boolean | `false` | Set to `true` to let Swift Testing record a backtrace for each thrown Swift error, so a test that fails on a thrown error shows where the error was thrown from. Off by default: see [Thrown errors carry no backtrace](#thrown-errors-carry-no-backtrace). |
-| `test-timeout-minutes` | number | `360` | Time limit of the `swift test` step of the unit job, in minutes. |
+| `test-timeout-minutes` | number | `360` | Time limit of `swift test` in the unit job, in minutes. At the limit the step ends every process of the run and fails. |
 | `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes, and the job uploads the samples as `test-hang-samples`. |
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
 | `integration-skip` | string | `""` | `--skip` selectors for the integration job. Setting this runs the job. |
@@ -413,10 +470,35 @@ calling `swift-ci.yaml`.
 | `skip` | `""` | `--skip` selectors, separated by spaces or newlines. |
 | `no-parallel` | `"false"` | Set to `true` to give `--no-parallel`. |
 | `package-path` | `""` | Path given as `--package-path`. Leave empty to test the package in the working directory. |
-| `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills the processes. |
+| `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process of the run into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and ends the processes of the run. |
+| `timeout-minutes` | `"0"` | Time limit of `swift test`, in minutes. At the limit the step ends every process of the run and fails. 0 is no limit. Give the limit here and not as `timeout-minutes` of the step. |
 
 The action fails the step when `swift test` fails, when the selectors match no
-test, and when the log lost the summary line of a test run (see above).
+test, and when the log lost the summary line of a test run (see above). No
+process of the run stays after the step: see
+[No process stays after a step](#no-process-stays-after-a-step).
+
+## The `swift-process` and `swift-sweep` actions
+
+Use these actions directly if your repository writes its own CI steps instead
+of calling `swift-ci.yaml`: `swift-sweep` as the first step of the job, and
+`swift-process` in place of each `run` step that starts `swift build`.
+
+```yaml
+      - uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+      - uses: actions/checkout@v7
+      - uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: 40
+          run: swift build --build-tests
+```
+
+| Input of `swift-process` | Default | Use |
+| --- | --- | --- |
+| `run` | required | The script to run, as in the `run` of a step. bash runs it with `-e` and `-o pipefail`. |
+| `timeout-minutes` | `"0"` | Time limit of the script, in minutes. At the limit the step ends every process of the script and fails. 0 is no limit. |
+
+`swift-sweep` has no input, and never fails the step.
 
 ## The `swift-dependencies` action
 

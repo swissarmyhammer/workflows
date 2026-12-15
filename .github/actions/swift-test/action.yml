@@ -5,6 +5,11 @@ description: >
   line of a test run (SwiftPM 6.4 drops a chunk of test output that splits a
   UTF-8 character, and `swift test` then exits 0 with a lost failure).
 
+  `swift test` runs in its own process group. The action ends every process
+  of it when the run reaches a limit, when the run is cancelled, and when
+  `swift test` ends with a process still running, so no test process stays
+  on the runner after the step.
+
   Use this action directly from a repository that writes its own CI steps.
   The `swift-ci.yaml` reusable workflow in this repository calls the same
   action, so both routes behave identically.
@@ -47,10 +52,18 @@ inputs:
     description: >
       When above 0, a run of `swift test` that is still going after this many
       minutes is taken as hung: the step records a `sample` of each test
-      process into `$RUNNER_TEMP/test-hang-samples`, prints each call graph
-      into the job log, and kills the test processes, so the step fails at
-      once. Set it well above a normal run. Defaults to 0, which samples
-      nothing.
+      process of this run into `$RUNNER_TEMP/test-hang-samples`, prints each
+      call graph into the job log, and ends the processes of the run, so the
+      step fails at once. Set it well above a normal run. Defaults to 0,
+      which samples nothing.
+    required: false
+    default: "0"
+  timeout-minutes:
+    description: >
+      Time limit of `swift test`, in minutes. At the limit the action ends
+      every process of the run and fails the step. Give the limit here and
+      not as `timeout-minutes` of the step: the step then says that the
+      tests reached it. 0 is no limit.
     required: false
     default: "0"
 
@@ -58,6 +71,7 @@ runs:
   using: composite
   steps:
     - name: Run the selected tests
+      id: tests
       shell: bash
       env:
         SWIFT_TEST_FILTER: ${{ inputs.filter }}
@@ -65,8 +79,13 @@ runs:
         SWIFT_TEST_NO_PARALLEL: ${{ inputs.no-parallel }}
         SWIFT_TEST_PACKAGE_PATH: ${{ inputs.package-path }}
         SWIFT_TEST_SAMPLE_AFTER_MINUTES: ${{ inputs.sample-after-minutes }}
+        SWIFT_TEST_LIMIT_MINUTES: ${{ inputs.timeout-minutes }}
       run: |
         set -euo pipefail
+
+        # Each swift command of this step runs through this script: in its
+        # own process group, which the script ends with the step.
+        process="$GITHUB_ACTION_PATH/../swift-process/swift_process.py"
 
         # Build the option list. `set -f` stops the shell from expanding a
         # selector such as `*Tests` against the files in the directory, and
@@ -84,7 +103,6 @@ runs:
         # `${args[@]+...}` keeps bash 3.2, which is the bash on a macOS
         # runner, from calling an empty array unbound under `set -u`.
         set -- ${args[@]+"${args[@]}"}
-        echo "::group::swift test $*"
 
         # The count of test runs to expect: one run of each test library for
         # each test target. Read it before the run, from the manifest only
@@ -96,47 +114,52 @@ runs:
           if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
             package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
           fi
-          expected_runs="$(swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package |
+          expected_runs="$(python3 -I "$process" run --limit-minutes 5 -- \
+            swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package |
             python3 -I -c 'import json, sys; print(sum(1 for target in json.load(sys.stdin)["targets"] if target["type"] == "test"))')"
         fi
 
-        log="$(mktemp)"
-        sampler=""
-        trap 'rm -f "$log"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
+        # The next step reads the log of the run.
+        log="$(mktemp "$RUNNER_TEMP/swift-test-log.XXXXXX")"
+        {
+          echo "log=$log"
+          echo "expected-runs=$expected_runs"
+          echo "arguments=$*"
+        } >> "$GITHUB_OUTPUT"
 
-        # With sample-after-minutes set, a run still going at that point is
-        # hung: record the stacks of its test processes, print their call
-        # graphs into this log (an artifact upload can fail, the log stays),
-        # and kill them, so the step fails then rather than at its time limit.
-        sample_after="${SWIFT_TEST_SAMPLE_AFTER_MINUTES:-0}"
-        if [ "$sample_after" -gt 0 ]; then
-          (
-            sleep $((sample_after * 60))
-            mkdir -p "$RUNNER_TEMP/test-hang-samples"
-            pids=$(pgrep -U "$(id -u)" -f 'swiftpm-testing-helper|xctest' || true)
-            for pid in $pids; do
-              file="$RUNNER_TEMP/test-hang-samples/$pid.txt"
-              sample "$pid" 5 -file "$file" || true
-              echo "::group::Hung test process $pid ($(ps -o comm= -p "$pid" 2>/dev/null))"
-              sed -n '/^Call graph:/,/^Total number in stack/p' "$file" 2>/dev/null || true
-              echo "::endgroup::"
-            done
-            echo "::error::swift test still running after $sample_after minutes; sampled and killed its test processes"
-            for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done
-          ) &
-          sampler=$!
-        fi
+        echo "::group::swift test $*"
 
-        # `pipefail` above is what carries a failure of `swift test` through
-        # `tee`.
-        swift test "$@" 2>&1 | tee "$log"
-        echo "::endgroup::"
+        # `exec`: the script is then the process of the step, so it gets the
+        # signal of a cancelled run at once. It ends `swift test` and each
+        # process below it at the time limit, on that signal, and when
+        # `swift test` itself ends. With sample-after-minutes set, a run
+        # still going at that point is hung: the script records the stacks of
+        # the test processes of this run, prints their call graphs into this
+        # log (an artifact upload can fail, the log stays), and ends the run,
+        # so the step fails then rather than at its time limit.
+        exec python3 -I "$process" run \
+          --tee "$log" \
+          --limit-minutes "${SWIFT_TEST_LIMIT_MINUTES:-0}" \
+          --sample-after-minutes "${SWIFT_TEST_SAMPLE_AFTER_MINUTES:-0}" \
+          --sample-folder "$RUNNER_TEMP/test-hang-samples" \
+          -- swift test "$@"
+
+    # This step runs only after a `swift test` that answered 0.
+    - name: Check the test log
+      shell: bash
+      env:
+        SWIFT_TEST_LOG: ${{ steps.tests.outputs.log }}
+        SWIFT_TEST_EXPECTED_RUNS: ${{ steps.tests.outputs.expected-runs }}
+        SWIFT_TEST_ARGUMENTS: ${{ steps.tests.outputs.arguments }}
+      run: |
+        set -euo pipefail
+        trap 'rm -f "$SWIFT_TEST_LOG"' EXIT
 
         # `swift test` answers 0 when the selectors match no test at all: it
         # prints this warning on standard error and exits clean. A job that
         # measured nothing must fail, so the warning becomes a failure here.
-        if grep -q 'No matching test cases were run' "$log"; then
-          echo "::error::swift test $* matched no test case: this run measured nothing"
+        if grep -q 'No matching test cases were run' "$SWIFT_TEST_LOG"; then
+          echo "::error::swift test $SWIFT_TEST_ARGUMENTS matched no test case: this run measured nothing"
           exit 1
         fi
 
@@ -145,6 +168,6 @@ runs:
         # take the summary line of a run, and a failure with it, while
         # `swift test` exits 0. Fail when a run in the log has no summary, or
         # when the count of runs is not the count of test targets.
-        check_args=("$log")
-        if [ -n "$expected_runs" ]; then check_args+=(--expected-runs "$expected_runs"); fi
+        check_args=("$SWIFT_TEST_LOG")
+        if [ -n "$SWIFT_TEST_EXPECTED_RUNS" ]; then check_args+=(--expected-runs "$SWIFT_TEST_EXPECTED_RUNS"); fi
         python3 -I "$GITHUB_ACTION_PATH/check_swift_test_summaries.py" "${check_args[@]}"

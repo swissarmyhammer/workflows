@@ -32,6 +32,8 @@ jobs:
 | `.github/workflows/ci.yaml` | Build, test, format and lint a Rust crate with cargo-nextest, rustfmt and clippy. |
 | `.github/actions/swift-test` | Run `swift test` with selectors, and fail a run that measured nothing. |
 | `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, and resolve the dependencies with a time limit and one retry. |
+| `.github/actions/swift-process` | Run a script such as `swift build` in its own process group, and end every process of it at its time limit and when the run is cancelled. |
+| `.github/actions/swift-sweep` | At the start of a job, end the SwiftPM processes that an earlier job left in the workspace. |
 
 ## Documentation
 

@@ -31,8 +31,9 @@ clone stays the network URL.
 first attempt fails or reaches the limit. The second attempt starts with no dependency state
 in ``.build``, because a clone that was killed leaves a checkout that SwiftPM cannot use.
 
-Each git and swift process runs in its own process group. A limit ends that group, and no
-other process.
+Each git and swift process runs in its own process group, through ``run_group`` of
+``../swift-process/swift_process.py``. A limit, or the signal of a cancelled step, ends the
+processes of that group, and no other process.
 
 Usage:
   swift_dependencies.py mirror URL...
@@ -42,19 +43,35 @@ Usage:
 import argparse
 import contextlib
 import fcntl
+import importlib.util
 import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import time
 
+
+def load_swift_process():
+    """Return the module ``swift_process.py`` of the swift-process action, which is beside this action.
+
+    `python3 -I` does not look for a module beside the script, so the path names it. GitHub
+    gets the whole repository for one action of it, so the file is always there.
+    """
+    path = pathlib.Path(__file__).resolve().parent.parent / "swift-process" / "swift_process.py"
+    spec = importlib.util.spec_from_file_location("swift_process", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Write no __pycache__ into the copy of the actions on a runner.
+sys.dont_write_bytecode = True
+swift_process = load_swift_process()
+
 # The exit status of a command that reached its time limit, as timeout(1) gives it.
-TIMED_OUT = 124
-# How long a process group gets to end after SIGTERM, before SIGKILL.
-TERMINATE_GRACE_SECONDS = 10
+TIMED_OUT = swift_process.TIMED_OUT
 # The time limit of a fetch of what is new into a copy that exists.
 REFRESH_SECONDS = 5 * 60
 # The time limit to make a copy, and to wait for another job that makes it. The slowest
@@ -80,32 +97,11 @@ def log(message):
 def run_bounded(command, limit_seconds, env=None, cwd=None):
     """Run ``command`` in its own process group, and return its exit status.
 
-    When the command is still running after ``limit_seconds``, end its process group and
-    return ``TIMED_OUT``. The group also ends when this process is interrupted, so a step that
-    GitHub cancels leaves no child behind.
+    When the command is still running after ``limit_seconds``, end its processes and return
+    ``TIMED_OUT``. They also end when this process is interrupted, so a step that GitHub
+    cancels leaves no child behind. ``swift_process.py`` has the whole of it.
     """
-    process = subprocess.Popen(command, env=env, cwd=cwd, start_new_session=True)
-    try:
-        return process.wait(timeout=limit_seconds)
-    except subprocess.TimeoutExpired:
-        log(f"::warning::{' '.join(map(str, command))} reached its limit of {limit_seconds} s")
-        return TIMED_OUT
-    finally:
-        end_group(process)
-
-
-def end_group(process):
-    """End the process group of ``process``: SIGTERM, then SIGKILL after the grace time."""
-    for sign in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sign)
-        except (ProcessLookupError, PermissionError):
-            # No process is left in the group, or only one that has ended already.
-            break
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            process.wait(timeout=TERMINATE_GRACE_SECONDS)
-    # Collect the exit status, so that no zombie stays.
-    process.wait()
+    return swift_process.run_group(command, limit_seconds=limit_seconds, env=env, cwd=cwd, level="warning")
 
 
 def config_pairs(environ):
@@ -325,11 +321,6 @@ def resolve_command(arguments, environ):
     return 1
 
 
-def interrupt(signal_number, _frame):
-    """Turn the signal of a cancelled step into an exit, so that ``run_bounded`` ends its process group."""
-    sys.exit(128 + signal_number)
-
-
 def main(argv, environ):
     """Parse ``argv`` and run the command; return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -342,8 +333,7 @@ def main(argv, environ):
     resolve.add_argument("--attempt-minutes", type=float, default=10)
     resolve.set_defaults(run=resolve_command)
     arguments = parser.parse_args(argv)
-    for signal_number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(signal_number, interrupt)
+    swift_process.handle_cancel_signals()
     return arguments.run(arguments, environ)
 
 

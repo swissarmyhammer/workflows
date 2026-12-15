@@ -384,6 +384,12 @@ jobs:
     runs-on: [self-hosted, macOS]
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
+      # A step of an earlier job that the system killed can leave a
+      # `swift-test` alive in this workspace, with the SwiftPM lock of its
+      # .build folder. End it before this job needs that lock.
+      - name: End the processes of an earlier job
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
       - uses: actions/checkout@v7
 
       - name: Configure DEVELOPER_DIR
@@ -401,7 +407,9 @@ jobs:
       # Before each build: a local copy of each large repository, then
       # `swift package resolve` with a time limit and one retry. The action
       # limits the time of each process it starts, so the step has no limit
-      # of its own. The build then fetches nothing.
+      # of its own. The build then fetches nothing. Each build step runs
+      # through the swift-process action, which ends every process of the
+      # step at the time limit and when the run is cancelled.
       - name: Get the dependencies
         uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
         with:
@@ -409,8 +417,10 @@ jobs:
           mirrors: ${{ inputs.dependency-mirrors }}
 
       - name: Build (incl. tests)
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift build --build-tests
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: swift build --build-tests
 
       # The runner's cores, memory and display state, beside any hang.
       - name: Runner
@@ -423,11 +433,13 @@ jobs:
       # One step for each caller: with no test-* selector it is the plain
       # `swift test`. The action also fails the step when the selectors match
       # no test, and when the log lost the summary line of a test run, which
-      # SwiftPM 6.4 can do under load while `swift test` exits 0.
+      # SwiftPM 6.4 can do under load while `swift test` exits 0. The action
+      # has the time limit, and ends every process of the run at that limit
+      # and when the run is cancelled.
       - name: Run tests
-        timeout-minutes: ${{ inputs.test-timeout-minutes }}
         uses: swissarmyhammer/workflows/.github/actions/swift-test@main
         with:
+          timeout-minutes: ${{ inputs.test-timeout-minutes }}
           filter: ${{ inputs.test-filter }}
           skip: ${{ inputs.test-skip }}
           no-parallel: ${{ inputs.test-no-parallel }}
@@ -464,34 +476,42 @@ jobs:
 
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       - name: Build additional example targets
         if: inputs.example-targets != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: |
-          set -euo pipefail
-          for target in ${{ inputs.example-targets }}; do
-            echo "::group::swift build --target $target"
-            swift build --target "$target"
-            echo "::endgroup::"
-          done
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: |
+            set -euo pipefail
+            for target in ${{ inputs.example-targets }}; do
+              echo "::group::swift build --target $target"
+              swift build --target "$target"
+              echo "::endgroup::"
+            done
 
       - name: DocC build
         if: inputs.docc-target != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift package generate-documentation --target ${{ inputs.docc-target }} --warnings-as-errors
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: swift package generate-documentation --target ${{ inputs.docc-target }} --warnings-as-errors
 
       - name: DocC documentation coverage
         if: inputs.docc-target != '' && inputs.docc-coverage-script != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: |
-          set -euo pipefail
-          swift package generate-documentation --target ${{ inputs.docc-target }} \
-            --experimental-documentation-coverage --coverage-summary-level detailed \
-            > docc-coverage.txt
-          python3 ${{ inputs.docc-coverage-script }} docc-coverage.txt
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: |
+            set -euo pipefail
+            swift package generate-documentation --target ${{ inputs.docc-target }} \
+              --experimental-documentation-coverage --coverage-summary-level detailed \
+              > docc-coverage.txt
+            python3 ${{ inputs.docc-coverage-script }} docc-coverage.txt
 
   integration:
     name: Integration (opt-in, real dependencies)
@@ -507,6 +527,12 @@ jobs:
     runs-on: ${{ fromJSON(inputs.integration-runs-on) }}
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
+      # A step of an earlier job that the system killed can leave a
+      # `swift-test` alive in this workspace, with the SwiftPM lock of its
+      # .build folder. End it before this job needs that lock.
+      - name: End the processes of an earlier job
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
       - uses: actions/checkout@v7
 
       # The two paths select different tests, so a caller that gives both
@@ -539,8 +565,10 @@ jobs:
 
       - name: Build tests
         if: inputs.integration-package-path == ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift build --build-tests
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: swift build --build-tests
 
       # Building the nested package also compiles the root package, because
       # the nested package depends on it by a path.
@@ -558,8 +586,10 @@ jobs:
 
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       # The clean step above removed the root .build, and the nested package
       # build writes its products under the nested .build. Thus a product of
@@ -567,14 +597,16 @@ jobs:
       # the integration suite starts as a subprocess.
       - name: Build the root products the integration suite starts
         if: inputs.integration-root-products != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: |
-          set -euo pipefail
-          for product in ${{ inputs.integration-root-products }}; do
-            echo "::group::swift build --product $product"
-            swift build --product "$product"
-            echo "::endgroup::"
-          done
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.build-timeout-minutes }}
+          run: |
+            set -euo pipefail
+            for product in ${{ inputs.integration-root-products }}; do
+              echo "::group::swift build --product $product"
+              swift build --product "$product"
+              echo "::endgroup::"
+            done
 
       # mlx-swift's default.metallib does not load from the SwiftPM build
       # layout on its own. Copy it next to each .xctest bundle of the nested
@@ -602,9 +634,9 @@ jobs:
 
       - name: Run the selected integration tests
         if: inputs.integration-gate-env == ''
-        timeout-minutes: ${{ inputs.integration-timeout-minutes }}
         uses: swissarmyhammer/workflows/.github/actions/swift-test@main
         with:
+          timeout-minutes: ${{ inputs.integration-timeout-minutes }}
           package-path: ${{ inputs.integration-package-path }}
           filter: ${{ inputs.integration-filter }}
           skip: ${{ inputs.integration-skip }}
@@ -627,20 +659,23 @@ jobs:
 
       - name: Run gated integration suite
         if: inputs.integration-gate-env != ''
-        run: |
-          set -euo pipefail
-          XCTEST="$(find .build -path '${{ inputs.integration-xctest-glob }}' -type d | head -n 1)"
-          echo "xctest: ${XCTEST:?not found}"
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          timeout-minutes: ${{ inputs.integration-timeout-minutes }}
+          run: |
+            set -euo pipefail
+            XCTEST="$(find .build -path '${{ inputs.integration-xctest-glob }}' -type d | head -n 1)"
+            echo "xctest: ${XCTEST:?not found}"
 
-          METALLIB_GLOB='${{ inputs.integration-metallib-glob }}'
-          if [ -n "$METALLIB_GLOB" ]; then
-            METALLIB="$(find .build -path "$METALLIB_GLOB" | head -n 1)"
-            echo "metallib: ${METALLIB:?not found}"
-            cp "$METALLIB" "$XCTEST/Contents/MacOS/" 2>/dev/null \
-              || cp "$METALLIB" "$(dirname "$XCTEST")/"
-          fi
+            METALLIB_GLOB='${{ inputs.integration-metallib-glob }}'
+            if [ -n "$METALLIB_GLOB" ]; then
+              METALLIB="$(find .build -path "$METALLIB_GLOB" | head -n 1)"
+              echo "metallib: ${METALLIB:?not found}"
+              cp "$METALLIB" "$XCTEST/Contents/MacOS/" 2>/dev/null \
+                || cp "$METALLIB" "$(dirname "$XCTEST")/"
+            fi
 
-          ${{ inputs.integration-gate-env }}=1 xcrun xctest "$XCTEST"
+            ${{ inputs.integration-gate-env }}=1 xcrun xctest "$XCTEST"
 
       # The forensic files of a run are most necessary when the run went wrong,
       # so `always()` keeps this step after a test step that failed, stopped on
@@ -673,6 +708,12 @@ jobs:
       matrix:
         example: ${{ fromJSON(inputs.examples || '[""]') }}
     steps:
+      # A step of an earlier job that the system killed can leave a
+      # `swift-test` alive in this workspace, with the SwiftPM lock of its
+      # .build folder. End it before this job needs that lock.
+      - name: End the processes of an earlier job
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
       - uses: actions/checkout@v7
 
       # Xcode 27.2 fails on the prebuilt swift-syntax with `SDK does not
@@ -695,19 +736,27 @@ jobs:
             echo "error: the console belongs to ${console_user}, not to $(whoami). Switch the console of the runner to $(whoami)." >&2
             exit 1
           fi
-          if ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers xml1 -o - - 2>/dev/null \
-            | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+          # `grep -q` reads a text, not a pipe: it ends at the first match, and
+          # under pipefail a writer that it stops would decide the result.
+          console_users=$(ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers xml1 -o - - 2>/dev/null || true)
+          if grep -A1 CGSSessionScreenIsLocked <<< "${console_users}" | grep '<true/>' > /dev/null; then
             pmset -g || true
             echo "error: the screen of the runner is locked, so the UI tests cannot activate the app. Turn off the screen lock and the display sleep of $(whoami)." >&2
             exit 1
           fi
 
+      # The script of a caller starts `xcodebuild`, and for some callers
+      # `swift build` and `swift test`. The job has the time limit.
       - name: Regenerate the project, build the app, and run its UI tests
-        run: ./Scripts/test-examples.sh ${{ matrix.example }}
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          run: ./Scripts/test-examples.sh ${{ matrix.example }}
 
       - name: Build the app for the iOS simulator
         if: contains(fromJSON(inputs.examples-ios), matrix.example)
-        run: ./Examples/Scripts/build-example-ios.sh ${{ matrix.example }}
+        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
+        with:
+          run: ./Examples/Scripts/build-example-ios.sh ${{ matrix.example }}
 
       # The failed tests and the build errors of the bundles, in the job log,
       # so the failure reads without the artifact. The step never fails.
