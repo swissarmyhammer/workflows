@@ -1,24 +1,47 @@
 name: Swift sweep
 description: >
-  Ends the SwiftPM processes that an earlier job left in the workspace of
-  this job. Use it as the first step of a job on a self-hosted runner.
+  Ends the SwiftPM processes that stayed in the workspace of this job. Use it
+  as the first step of a job on a self-hosted runner, for what an earlier job
+  left, and as a last `if: always()` step, for what this job leaves.
 
-  The `swift-process` and `swift-test` actions end what they start, but a
-  step that the system kills with SIGKILL can end nothing. A `swift-test`
-  that stays alive holds the SwiftPM lock of its `.build` folder, and the
-  next job of that package on that runner then fails with "Another instance
-  of SwiftPM is already running".
+  A `swift test` that hangs in a run that is then cancelled, or in a step that
+  reaches its time limit, can stay alive below pid 1. It holds the SwiftPM
+  lock of its `.build` folder, and the next job of that package on that
+  runner then fails with "Another instance of SwiftPM is already running".
 
-  The action looks only at `swift-build`, `swift-test`, `swift-package` and
-  `swiftpm-testing-helper` processes whose working directory or arguments
-  are inside `$GITHUB_WORKSPACE`, and which this job did not start. It prints
-  each one (process id, age, command line) and ends it by process id. A job
-  of another package on the same machine has another workspace, so its
-  processes are never touched. The step never fails.
+  The step looks only at `swift-build`, `swift-test`, `swift-package` and
+  `swiftpm-testing-helper` processes of the runner user whose working
+  directory is inside `$GITHUB_WORKSPACE`. It prints each one (process id,
+  age, command line) and ends it by process id. A job of another package on
+  the same machine has another workspace, so its processes are never touched.
+  The step never fails.
 
 runs:
   using: composite
   steps:
-    - name: End the processes of an earlier job in this workspace
+    - name: End the SwiftPM processes in this workspace
       shell: bash
-      run: exec python3 -I "$GITHUB_ACTION_PATH/../swift-process/swift_process.py" sweep
+      run: |
+        set -uo pipefail
+        [ -d "${GITHUB_WORKSPACE:-}" ] || exit 0
+        # lsof prints the real path of a working directory.
+        workspace="$(cd "$GITHUB_WORKSPACE" && pwd -P)" || exit 0
+
+        found=""
+        for pid in $(pgrep -U "$(id -u)" -f '(^|/)(swift-build|swift-test|swift-package|swiftpm-testing-helper)( |$)' || true); do
+          cwd="$(/usr/sbin/lsof -a -d cwd -p "$pid" -Fn 2>/dev/null | sed -n 's/^n//p' || true)"
+          case "$cwd/" in
+            "$workspace"/*)
+              echo "::warning::ending a SwiftPM process that stayed in this workspace:$(ps -o pid=,etime=,command= -p "$pid" 2>/dev/null || true)"
+              kill "$pid" 2>/dev/null || true
+              found="$found $pid"
+              ;;
+          esac
+        done
+
+        # A process that does not end on SIGTERM gets SIGKILL.
+        if [ -n "$found" ]; then
+          sleep 5
+          for pid in $found; do kill -KILL "$pid" 2>/dev/null || true; done
+        fi
+        exit 0

@@ -31,9 +31,8 @@ jobs:
 | `.github/workflows/swift-ci.yaml` | Build and test a Swift package: a unit job, an opt-in integration job, and DocC gates. The tests run with Swift Testing's backtrace record for thrown errors off (`swift-error-backtraces: true` turns it on). |
 | `.github/workflows/ci.yaml` | Build, test, format and lint a Rust crate with cargo-nextest, rustfmt and clippy. |
 | `.github/actions/swift-test` | Run `swift test` with selectors, and fail a run that measured nothing. |
-| `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, and resolve the dependencies with a time limit and one retry. |
-| `.github/actions/swift-process` | Run a script such as `swift build` in its own process group, and end every process of it at its time limit and when the run is cancelled. |
-| `.github/actions/swift-sweep` | At the start of a job, end the SwiftPM processes that an earlier job left in the workspace. |
+| `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, so git reads them from the disk for the rest of the job. |
+| `.github/actions/swift-sweep` | At the start and at the end of a job, end the SwiftPM processes that stayed in the workspace. |
 
 ## Documentation
 

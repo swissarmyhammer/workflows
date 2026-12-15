@@ -309,11 +309,10 @@ on:
         default: 180
       resolve-timeout-minutes:
         description: >
-          Time limit, in minutes, of one attempt to get the dependencies of a
-          package with `swift package resolve`. Each job resolves each
+          Time limit, in minutes, of the step that gets the dependencies of
+          a package with `swift package resolve`. Each job resolves each
           package before it builds, and tries one more time when the first
-          attempt fails or reaches this limit. A transfer that stops thus
-          costs one attempt, not the run.
+          attempt fails. The limit is for the two attempts together.
         required: false
         type: number
         default: 10
@@ -339,6 +338,23 @@ on:
         required: false
         type: string
         default: https://github.com/ggml-org/llama.cpp.git
+    # For the caller's example scripts, which sign the apps they build. Each
+    # one is optional: a caller that passes none gets empty variables. The
+    # workflow gives them, under the same names, to the environment of the two
+    # script steps of the examples job, and does nothing else with them.
+    secrets:
+      APP_STORE_CONNECT_KEY:
+        description: The private key (.p8 text) of an App Store Connect API key.
+        required: false
+      APP_STORE_CONNECT_KEY_ID:
+        description: The key ID of that App Store Connect API key.
+        required: false
+      APP_STORE_CONNECT_ISSUER_ID:
+        description: The issuer ID of that App Store Connect API key.
+        required: false
+      CI_KEYCHAIN_PASSWORD:
+        description: The password of the keychain that the caller's script uses for code signing.
+        required: false
 
 # SwiftPM uses git to get each dependency and its submodules. A git transfer
 # that receives no data waits with no limit, and the job then holds the
@@ -384,10 +400,10 @@ jobs:
     runs-on: [self-hosted, macOS]
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
-      # A step of an earlier job that the system killed can leave a
-      # `swift-test` alive in this workspace, with the SwiftPM lock of its
-      # .build folder. End it before this job needs that lock.
-      - name: End the processes of an earlier job
+      # A `swift test` of an earlier job that hung, in a run that was then
+      # cancelled, can stay alive in this workspace with the SwiftPM lock of
+      # its .build folder. End it before this job needs that lock.
+      - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
       - uses: actions/checkout@v7
@@ -404,23 +420,33 @@ jobs:
       - name: Clean build directory
         run: rm -rf .build
 
-      # Before each build: a local copy of each large repository, then
-      # `swift package resolve` with a time limit and one retry. The action
-      # limits the time of each process it starts, so the step has no limit
-      # of its own. The build then fetches nothing. Each build step runs
-      # through the swift-process action, which ends every process of the
-      # step at the time limit and when the run is cancelled.
-      - name: Get the dependencies
+      # One local copy of each large repository on the runner, which git
+      # reads in place of the URL for the rest of the job. The first job on a
+      # runner clones it from the network, thus the long limit. With no copy,
+      # git reads the network, so this step never decides the result.
+      - name: Keep the local copies of the large repositories
+        if: inputs.dependency-mirrors != ''
+        timeout-minutes: 60
+        continue-on-error: true
         uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
         with:
-          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
           mirrors: ${{ inputs.dependency-mirrors }}
 
+      # Before each build: `swift package resolve` with a time limit, and one
+      # more time when it fails, because a clone that stopped leaves a
+      # checkout that SwiftPM cannot use. The build then fetches nothing.
+      - name: Get the dependencies
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        run: |
+          swift package resolve || {
+            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
+            rm -rf .build/checkouts .build/repositories .build/workspace-state.json
+            swift package resolve
+          }
+
       - name: Build (incl. tests)
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: swift build --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --build-tests
 
       # The runner's cores, memory and display state, beside any hang.
       - name: Runner
@@ -433,13 +459,11 @@ jobs:
       # One step for each caller: with no test-* selector it is the plain
       # `swift test`. The action also fails the step when the selectors match
       # no test, and when the log lost the summary line of a test run, which
-      # SwiftPM 6.4 can do under load while `swift test` exits 0. The action
-      # has the time limit, and ends every process of the run at that limit
-      # and when the run is cancelled.
+      # SwiftPM 6.4 can do under load while `swift test` exits 0.
       - name: Run tests
+        timeout-minutes: ${{ inputs.test-timeout-minutes }}
         uses: swissarmyhammer/workflows/.github/actions/swift-test@main
         with:
-          timeout-minutes: ${{ inputs.test-timeout-minutes }}
           filter: ${{ inputs.test-filter }}
           skip: ${{ inputs.test-skip }}
           no-parallel: ${{ inputs.test-no-parallel }}
@@ -468,50 +492,51 @@ jobs:
 
       - name: Get the dependencies of the nested integration package
         if: inputs.integration-package-path != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
-        with:
-          package-path: ${{ inputs.integration-package-path }}
-          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
-          mirrors: ${{ inputs.dependency-mirrors }}
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        run: |
+          swift package resolve --package-path '${{ inputs.integration-package-path }}' || {
+            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
+            build='${{ inputs.integration-package-path }}/.build'
+            rm -rf "$build/checkouts" "$build/repositories" "$build/workspace-state.json"
+            swift package resolve --package-path '${{ inputs.integration-package-path }}'
+          }
 
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       - name: Build additional example targets
         if: inputs.example-targets != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: |
-            set -euo pipefail
-            for target in ${{ inputs.example-targets }}; do
-              echo "::group::swift build --target $target"
-              swift build --target "$target"
-              echo "::endgroup::"
-            done
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: |
+          set -euo pipefail
+          for target in ${{ inputs.example-targets }}; do
+            echo "::group::swift build --target $target"
+            swift build --target "$target"
+            echo "::endgroup::"
+          done
 
       - name: DocC build
         if: inputs.docc-target != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: swift package generate-documentation --target ${{ inputs.docc-target }} --warnings-as-errors
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift package generate-documentation --target ${{ inputs.docc-target }} --warnings-as-errors
 
       - name: DocC documentation coverage
         if: inputs.docc-target != '' && inputs.docc-coverage-script != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: |
-            set -euo pipefail
-            swift package generate-documentation --target ${{ inputs.docc-target }} \
-              --experimental-documentation-coverage --coverage-summary-level detailed \
-              > docc-coverage.txt
-            python3 ${{ inputs.docc-coverage-script }} docc-coverage.txt
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: |
+          set -euo pipefail
+          swift package generate-documentation --target ${{ inputs.docc-target }} \
+            --experimental-documentation-coverage --coverage-summary-level detailed \
+            > docc-coverage.txt
+          python3 ${{ inputs.docc-coverage-script }} docc-coverage.txt
+
+      # A test step that reached its time limit, or a run that was cancelled,
+      # can leave its `swift-test` alive. End what this job left.
+      - name: End the SwiftPM processes of this job
+        if: always()
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
   integration:
     name: Integration (opt-in, real dependencies)
@@ -527,10 +552,10 @@ jobs:
     runs-on: ${{ fromJSON(inputs.integration-runs-on) }}
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
-      # A step of an earlier job that the system killed can leave a
-      # `swift-test` alive in this workspace, with the SwiftPM lock of its
-      # .build folder. End it before this job needs that lock.
-      - name: End the processes of an earlier job
+      # A `swift test` of an earlier job that hung, in a run that was then
+      # cancelled, can stay alive in this workspace with the SwiftPM lock of
+      # its .build folder. End it before this job needs that lock.
+      - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
       - uses: actions/checkout@v7
@@ -554,21 +579,34 @@ jobs:
       - name: Clean build directory
         run: rm -rf .build
 
+      # One local copy of each large repository on the runner, which git
+      # reads in place of the URL for the rest of the job. The first job on a
+      # runner clones it from the network, thus the long limit. With no copy,
+      # git reads the network, so this step never decides the result.
+      - name: Keep the local copies of the large repositories
+        if: inputs.dependency-mirrors != ''
+        timeout-minutes: 60
+        continue-on-error: true
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          mirrors: ${{ inputs.dependency-mirrors }}
+
       # The root package: the whole build on the paths with no nested
       # package, and the root products beside a nested package.
       - name: Get the dependencies
         if: inputs.integration-package-path == '' || inputs.integration-root-products != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
-        with:
-          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
-          mirrors: ${{ inputs.dependency-mirrors }}
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        run: |
+          swift package resolve || {
+            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
+            rm -rf .build/checkouts .build/repositories .build/workspace-state.json
+            swift package resolve
+          }
 
       - name: Build tests
         if: inputs.integration-package-path == ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: swift build --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --build-tests
 
       # Building the nested package also compiles the root package, because
       # the nested package depends on it by a path.
@@ -578,18 +616,19 @@ jobs:
 
       - name: Get the dependencies of the nested integration package
         if: inputs.integration-package-path != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
-        with:
-          package-path: ${{ inputs.integration-package-path }}
-          attempt-timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
-          mirrors: ${{ inputs.dependency-mirrors }}
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        run: |
+          swift package resolve --package-path '${{ inputs.integration-package-path }}' || {
+            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
+            build='${{ inputs.integration-package-path }}/.build'
+            rm -rf "$build/checkouts" "$build/repositories" "$build/workspace-state.json"
+            swift package resolve --package-path '${{ inputs.integration-package-path }}'
+          }
 
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       # The clean step above removed the root .build, and the nested package
       # build writes its products under the nested .build. Thus a product of
@@ -597,16 +636,14 @@ jobs:
       # the integration suite starts as a subprocess.
       - name: Build the root products the integration suite starts
         if: inputs.integration-root-products != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.build-timeout-minutes }}
-          run: |
-            set -euo pipefail
-            for product in ${{ inputs.integration-root-products }}; do
-              echo "::group::swift build --product $product"
-              swift build --product "$product"
-              echo "::endgroup::"
-            done
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
+        run: |
+          set -euo pipefail
+          for product in ${{ inputs.integration-root-products }}; do
+            echo "::group::swift build --product $product"
+            swift build --product "$product"
+            echo "::endgroup::"
+          done
 
       # mlx-swift's default.metallib does not load from the SwiftPM build
       # layout on its own. Copy it next to each .xctest bundle of the nested
@@ -634,9 +671,9 @@ jobs:
 
       - name: Run the selected integration tests
         if: inputs.integration-gate-env == ''
+        timeout-minutes: ${{ inputs.integration-timeout-minutes }}
         uses: swissarmyhammer/workflows/.github/actions/swift-test@main
         with:
-          timeout-minutes: ${{ inputs.integration-timeout-minutes }}
           package-path: ${{ inputs.integration-package-path }}
           filter: ${{ inputs.integration-filter }}
           skip: ${{ inputs.integration-skip }}
@@ -659,23 +696,20 @@ jobs:
 
       - name: Run gated integration suite
         if: inputs.integration-gate-env != ''
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: ${{ inputs.integration-timeout-minutes }}
-          run: |
-            set -euo pipefail
-            XCTEST="$(find .build -path '${{ inputs.integration-xctest-glob }}' -type d | head -n 1)"
-            echo "xctest: ${XCTEST:?not found}"
+        run: |
+          set -euo pipefail
+          XCTEST="$(find .build -path '${{ inputs.integration-xctest-glob }}' -type d | head -n 1)"
+          echo "xctest: ${XCTEST:?not found}"
 
-            METALLIB_GLOB='${{ inputs.integration-metallib-glob }}'
-            if [ -n "$METALLIB_GLOB" ]; then
-              METALLIB="$(find .build -path "$METALLIB_GLOB" | head -n 1)"
-              echo "metallib: ${METALLIB:?not found}"
-              cp "$METALLIB" "$XCTEST/Contents/MacOS/" 2>/dev/null \
-                || cp "$METALLIB" "$(dirname "$XCTEST")/"
-            fi
+          METALLIB_GLOB='${{ inputs.integration-metallib-glob }}'
+          if [ -n "$METALLIB_GLOB" ]; then
+            METALLIB="$(find .build -path "$METALLIB_GLOB" | head -n 1)"
+            echo "metallib: ${METALLIB:?not found}"
+            cp "$METALLIB" "$XCTEST/Contents/MacOS/" 2>/dev/null \
+              || cp "$METALLIB" "$(dirname "$XCTEST")/"
+          fi
 
-            ${{ inputs.integration-gate-env }}=1 xcrun xctest "$XCTEST"
+          ${{ inputs.integration-gate-env }}=1 xcrun xctest "$XCTEST"
 
       # The forensic files of a run are most necessary when the run went wrong,
       # so `always()` keeps this step after a test step that failed, stopped on
@@ -696,6 +730,12 @@ jobs:
           # For the next look only: the artifact storage is shared and fills up.
           retention-days: 1
 
+      # A test step that reached its time limit, or a run that was cancelled,
+      # can leave its `swift-test` alive. End what this job left.
+      - name: End the SwiftPM processes of this job
+        if: always()
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
   # One leg per example app. The caller's `Scripts/test-examples.sh` holds
   # the whole gate, so a developer runs the same command locally.
   examples:
@@ -708,10 +748,10 @@ jobs:
       matrix:
         example: ${{ fromJSON(inputs.examples || '[""]') }}
     steps:
-      # A step of an earlier job that the system killed can leave a
-      # `swift-test` alive in this workspace, with the SwiftPM lock of its
-      # .build folder. End it before this job needs that lock.
-      - name: End the processes of an earlier job
+      # A `swift test` of an earlier job that hung, in a run that was then
+      # cancelled, can stay alive in this workspace with the SwiftPM lock of
+      # its .build folder. End it before this job needs that lock.
+      - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
       - uses: actions/checkout@v7
@@ -745,26 +785,38 @@ jobs:
             exit 1
           fi
 
-      # The script of a caller starts `xcodebuild`, and for some callers
-      # `swift build` and `swift test`. The job has the time limit.
+      # The four secrets are for the code signing that the caller's script
+      # does. They are empty for a caller that passes none.
       - name: Regenerate the project, build the app, and run its UI tests
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          run: ./Scripts/test-examples.sh ${{ matrix.example }}
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
+        run: ./Scripts/test-examples.sh ${{ matrix.example }}
 
       - name: Build the app for the iOS simulator
         if: contains(fromJSON(inputs.examples-ios), matrix.example)
-        uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          run: ./Examples/Scripts/build-example-ios.sh ${{ matrix.example }}
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
+        run: ./Examples/Scripts/build-example-ios.sh ${{ matrix.example }}
 
-      # The failed tests and the build errors of the bundles, in the job log,
-      # so the failure reads without the artifact. The step never fails.
-      - name: Print the failures in the result bundles
+      # The test summary of each bundle (the counts, and each failed test
+      # with its failure text) in the job log, so the failure reads without
+      # the artifact. The step never fails.
+      - name: Print the test summary of the result bundles
         if: failure()
-        uses: swissarmyhammer/workflows/.github/actions/xcresult-summary@main
-        with:
-          path: .build/examples/${{ matrix.example }}
+        run: |
+          for bundle in '.build/examples/${{ matrix.example }}'/*.xcresult; do
+            [ -d "$bundle" ] || continue
+            echo "::group::$bundle"
+            xcrun xcresulttool get test-results summary --path "$bundle" || true
+            echo "::endgroup::"
+          done
+          exit 0
 
       - name: Upload the result bundles
         if: failure()
@@ -781,3 +833,9 @@ jobs:
           # A failure bundle is for the next look, not an archive: the
           # account's artifact storage is shared and fills up.
           retention-days: 1
+
+      # A test step that reached its time limit, or a run that was cancelled,
+      # can leave its `swift-test` alive. End what this job left.
+      - name: End the SwiftPM processes of this job
+        if: always()
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main

@@ -1,7 +1,8 @@
 # Swift CI
 
-Reference for `.github/workflows/swift-ci.yaml`, `.github/actions/swift-test`
-and `.github/actions/swift-dependencies`.
+Reference for `.github/workflows/swift-ci.yaml` and the actions it calls:
+`.github/actions/swift-test`, `.github/actions/swift-dependencies` and
+`.github/actions/swift-sweep`.
 
 ## The test contract
 
@@ -239,93 +240,60 @@ again. Two things can then hold a runner:
   of llama-cpp-swift) at 230 KB each second, which is 40 minutes for each new
   tree. That is above the low-speed limit, so git does not end it.
 
-Before each build, both jobs of `swift-ci.yaml` call the `swift-dependencies`
-action, which does two things:
+The unit job and the integration job of `swift-ci.yaml` therefore do two
+things before they build:
 
-1. It keeps one bare copy of each repository in `dependency-mirrors` on the
-   runner, in `~/Library/Caches/swissarmyhammer-ci/git-mirrors`, and tells git
-   to read that copy in place of the URL for the rest of the job
-   (`url.<copy>.insteadOf` through the `GIT_CONFIG_*` variables). A clone from
-   a local path links the object files, so the submodule clone takes seconds
-   and a new tree adds no disk use. The first job on a runner makes the copy:
-   from a clone that a build tree of the runner already has, or else from the
-   network. Each later job fetches only what is new, with a limit of 5
-   minutes. A fetch that fails keeps the copy and the job continues. A lock
-   lets one job at a time change a copy, so two jobs on one machine are safe.
-2. It runs `swift package resolve` with a limit of `resolve-timeout-minutes`,
-   and one more time when the first attempt fails or reaches the limit. The
-   log shows the time of each attempt.
+1. One step, the `swift-dependencies` action, keeps one bare copy of each
+   repository in `dependency-mirrors` on the runner, in
+   `~/Library/Caches/swissarmyhammer-ci/git-mirrors/<host>/<path>.git`, and
+   tells git to read that copy in place of the URL for the rest of the job
+   (`url.<copy>.insteadOf` and `protocol.file.allow=always`, through the
+   `GIT_CONFIG_*` variables in `$GITHUB_ENV`). A clone from a local path links
+   the object files, so the submodule clone takes seconds and a new tree adds
+   no disk use. The first job on a runner makes the copy with
+   `git clone --bare`, beside its place, and renames it into place. Each
+   later job runs `git fetch` for the branches and the tags. `/usr/bin/lockf`
+   holds a lock on the copy for that time, so two jobs on one machine are
+   safe: a job waits for a job that makes the copy, and does not wait for a
+   job that fetches into it. The step has `timeout-minutes: 60` and
+   `continue-on-error: true`. With no copy, git reads the network.
+2. One step for each package runs `swift package resolve`, and runs it one
+   more time, from no dependency state in `.build`, when the first attempt
+   fails. The step has a limit of `resolve-timeout-minutes` for the two
+   attempts together.
 
 The build step that follows fetches nothing, and has a limit of
-`build-timeout-minutes`. At that limit the step ends every process of the
-build: see [No process stays after a step](#no-process-stays-after-a-step).
+`build-timeout-minutes`.
 
 To add a repository to `dependency-mirrors`, measure first: a copy pays when
 the repository is large and is a submodule of a dependency. The submodules of
 the callers today are llama.cpp (535 MB), mlx (73 MB), SQLiteLib (28 MB),
 tree-sitter-swift (18 MB) and mlx-c (6 MB). Only llama.cpp is in the default.
 
-To run the tests of the action:
+## A SwiftPM process that stays in the workspace
 
-```sh
-python3 -I tests/swift-dependencies/test_swift_dependencies.py
-```
+A `swift test` that hangs, in a run that is then cancelled, can stay alive on
+a runner: its shell ends, and `swift-test` with its `swiftpm-testing-helper`
+goes to pid 1. One such pair lived three days with 98 GB and the SwiftPM lock
+of the `.build` folder of its package. Each later job of that package on that
+runner then failed with `Another instance of SwiftPM is already running`.
 
-## No process stays after a step
+Each job of `swift-ci.yaml` thus runs the `swift-sweep` action two times: as
+its first step, for what an earlier job left, and as its last step, with
+`if: always()`, for what the job itself leaves after a time limit or a
+cancellation. The action is one shell step:
 
-A `swift test` that hangs, in a run that is then cancelled, stayed alive on a
-runner. GitHub's runner signals only the process of the step. The shell of the
-step ended, and `swift-test` with its `swiftpm-testing-helper` went to pid 1,
-where the runner's "Cleaning up orphan processes" does not look. One such pair
-lived three days with 98 GB and the SwiftPM lock of the `.build`
-folder of its package. Each later job of that package on that runner then
-failed in "Get the dependencies" with `Another instance of SwiftPM is already
-running`.
+- `pgrep` gives the processes of the runner user with the executable name
+  `swift-build`, `swift-test`, `swift-package` or `swiftpm-testing-helper`.
+- `lsof -a -d cwd -p <pid>` gives the working directory of each one. Only a
+  process whose working directory is inside `$GITHUB_WORKSPACE` goes on.
+- The step prints each such process as a warning (process id, age, command
+  line) and ends it by process id: SIGTERM, then SIGKILL after 5 seconds.
 
-**On cancel, and at a limit.** Each step of `swift-ci.yaml` that starts
-`swift build`, `swift test`, `swift package`, `xcrun xctest` or a script of
-the caller runs its command through `swift_process.py` (the `swift-process`,
-`swift-test` and `swift-dependencies` actions). The script is the process of
-the step, and starts the command in a session of its own, which is also its
-own process group. It ends every process of the command with SIGTERM and,
-5 seconds later, SIGKILL when:
+Two runner services on one Mac have two work folders, so a job of another
+package at the same moment is never touched. The step never fails.
 
-- the command reaches its time limit. The step fails with status 124, and the
-  log says which command reached the limit;
-- the run is cancelled, or the step or the job reaches a `timeout-minutes` of
-  GitHub. The runner sends SIGINT, 7.5 seconds later SIGTERM, and 2.5 seconds
-  later SIGKILL. The script starts on the first signal, and the second signal
-  waits until the processes have ended;
-- the process that started the script is gone, with no signal at all;
-- the command ends by itself and a process of it is still running.
-
-A process that makes a session of its own leaves the process group. Thus the
-script also reads the process table each 5 seconds, records each descendant
-of the command, and ends each recorded process that is still alive. It ends
-by process group id and by recorded process id, never by name. The same
-record gives the test processes that `test-sample-after-minutes` samples: the
-processes of this run only, not those of another job on the same machine.
-
-**At the start of a job.** The system can end the script itself with SIGKILL,
-and the script then ends nothing. So the first step of each job, the
-`swift-sweep` action, looks for what an earlier job left:
-
-- a process with the executable name `swift-build`, `swift-test`,
-  `swift-package` or `swiftpm-testing-helper`,
-- whose working directory or arguments are inside `$GITHUB_WORKSPACE`,
-- and which is not below the runner process of this job.
-
-It prints each one as a warning (process id, age, command line), looks again
-that the process id still names the same process, and ends it by process id:
-SIGTERM, then SIGKILL after 5 seconds. Two runner services on one Mac have
-two work folders, so a job of another package at the same moment is never
-touched. The step never fails.
-
-To run the tests of both:
-
-```sh
-python3 -I tests/swift-process/test_swift_process.py
-```
+The time limits are the `timeout-minutes` of the steps and of the jobs.
 
 ## Keep the forensic files of the integration job
 
@@ -337,6 +305,15 @@ The upload runs after the tests in all conditions: after a clean run, after a
 failure, after a time limit, and after a cancellation. Thus a run that hangs
 for 30 minutes with no output still keeps the files that show what happened.
 A run that writes no file uploads nothing, and the job stays green.
+
+```yaml
+jobs:
+  ci:
+    uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
+    with:
+      integration-package-path: IntegrationTests
+      integration-artifacts-path: IntegrationTests/.build/recordings
+```
 
 ## An upload never decides the result of a job
 
@@ -352,46 +329,53 @@ refuses shows as a warning on the step, the files of that run are lost, and
 the job keeps the result that its tests gave it.
 
 A failed examples leg stays readable without its artifact. Before the upload,
-the `xcresult-summary` action prints into the job log, for each bundle in
-`.build/examples/<example>/`, the errors of the build, the counts of the
-tests, and each failed test with the first 12 lines of its failure text:
+one step prints the test summary of each bundle in
+`.build/examples/<example>/` into the job log, with
+`xcrun xcresulttool get test-results summary --path <bundle>` (Xcode 16 and
+later). The summary is JSON: the counts of the tests, and each failed test
+with its failure text. The step never fails: a folder with no bundle prints
+nothing, and a bundle that the tool cannot read prints the error of the tool.
 
-```
-== BoardApp-build.xcresult
-  no build error and no failed test in this bundle
-== BoardApp-test.xcresult
-  15 tests: 14 passed, 1 failed, 0 skipped, 0 expected failures
-  FAILED BoardAppUITests: BoardUITests/testDragMovesTheCard()
-      XCTAssertTrue failed
-```
+## Secrets for the examples job
 
-The action reads the bundles with `xcrun xcresulttool get build-results` and
-`xcrun xcresulttool get test-results summary` (Xcode 16 and later). It never
-fails the step: a folder with no bundle, a bundle that cannot be read, and an
-Xcode without those subcommands each print a note. Any workflow can use it:
+A reusable workflow gets no secret of its caller unless it declares the
+secret. `swift-ci.yaml` declares four, each optional, for a caller whose
+example scripts sign the apps they build:
 
-```yaml
-      - name: Print the failures in the result bundles
-        if: failure()
-        uses: swissarmyhammer/workflows/.github/actions/xcresult-summary@main
-        with:
-          path: .build/results
-```
+| Secret | Use |
+| --- | --- |
+| `APP_STORE_CONNECT_KEY` | The private key (the text of the `.p8` file) of an App Store Connect API key. |
+| `APP_STORE_CONNECT_KEY_ID` | The key ID of that API key. |
+| `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID of that API key. |
+| `CI_KEYCHAIN_PASSWORD` | The password of the keychain that the script uses for code signing. |
 
-To run the tests of the action:
+The workflow gives each one, as an environment variable of the same name, to
+the two steps of the examples job that run a script of the caller:
+`./Scripts/test-examples.sh <name>` and
+`./Examples/Scripts/build-example-ios.sh <name>`. It does nothing else with
+them: the signing is in the script of the caller. No other job and no other
+step gets them.
 
-```sh
-python3 -I tests/xcresult-summary/test_xcresult_summary.py
-```
+A caller passes all of its secrets, or names them:
 
 ```yaml
 jobs:
   ci:
     uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
+    secrets: inherit
     with:
-      integration-package-path: IntegrationTests
-      integration-artifacts-path: IntegrationTests/.build/recordings
+      examples: '["TextPad"]'
 ```
+
+```yaml
+    secrets:
+      APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
+```
+
+A caller that passes none is not affected: the four variables are empty.
 
 ## Inputs of `swift-ci.yaml`
 
@@ -405,8 +389,8 @@ runs `swift test` with no selectors.
 | `test-skip` | string | `""` | `--skip` selectors for the unit test job. |
 | `test-no-parallel` | boolean | `false` | Give `--no-parallel` to the unit test job. |
 | `swift-error-backtraces` | boolean | `false` | Set to `true` to let Swift Testing record a backtrace for each thrown Swift error, so a test that fails on a thrown error shows where the error was thrown from. Off by default: see [Thrown errors carry no backtrace](#thrown-errors-carry-no-backtrace). |
-| `test-timeout-minutes` | number | `360` | Time limit of `swift test` in the unit job, in minutes. At the limit the step ends every process of the run and fails. |
-| `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes, and the job uploads the samples as `test-hang-samples`. |
+| `test-timeout-minutes` | number | `360` | Time limit of the `swift test` step of the unit job, in minutes. |
+| `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes in the workspace of the job, and the job uploads the samples as `test-hang-samples`. |
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
 | `integration-skip` | string | `""` | `--skip` selectors for the integration job. Setting this runs the job. |
 | `integration-no-parallel` | boolean | `false` | Give `--no-parallel` to the integration job. |
@@ -415,7 +399,7 @@ runs `swift test` with no selectors.
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
 | `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
-| `resolve-timeout-minutes` | number | `10` | Time limit of one attempt of `swift package resolve`, in minutes. Each package gets two attempts before its build. |
+| `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step tries one more time when the first attempt fails; the limit is for the two attempts together. |
 | `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
 | `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
 | `integration-artifacts-path` | string | `""` | Path that the integration job uploads as an artifact after the tests. Setting this keeps the forensic files of a failed run. |
@@ -470,54 +454,50 @@ calling `swift-ci.yaml`.
 | `skip` | `""` | `--skip` selectors, separated by spaces or newlines. |
 | `no-parallel` | `"false"` | Set to `true` to give `--no-parallel`. |
 | `package-path` | `""` | Path given as `--package-path`. Leave empty to test the package in the working directory. |
-| `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process of the run into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and ends the processes of the run. |
-| `timeout-minutes` | `"0"` | Time limit of `swift test`, in minutes. At the limit the step ends every process of the run and fails. 0 is no limit. Give the limit here and not as `timeout-minutes` of the step. |
+| `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process whose working directory is inside `$GITHUB_WORKSPACE` into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills those processes. |
 
 The action fails the step when `swift test` fails, when the selectors match no
-test, and when the log lost the summary line of a test run (see above). No
-process of the run stays after the step: see
-[No process stays after a step](#no-process-stays-after-a-step).
+test, and when the log lost the summary line of a test run (see above). For a
+time limit, put `timeout-minutes` on the step that uses the action.
 
-## The `swift-process` and `swift-sweep` actions
+## The `swift-sweep` action
 
-Use these actions directly if your repository writes its own CI steps instead
-of calling `swift-ci.yaml`: `swift-sweep` as the first step of the job, and
-`swift-process` in place of each `run` step that starts `swift build`.
+Use this action directly if your repository writes its own CI steps instead
+of calling `swift-ci.yaml`: as the first step of the job, and as its last
+step with `if: always()`. It has no input, and never fails the step. See
+[A SwiftPM process that stays in the workspace](#a-swiftpm-process-that-stays-in-the-workspace).
 
 ```yaml
       - uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
       - uses: actions/checkout@v7
-      - uses: swissarmyhammer/workflows/.github/actions/swift-process@main
-        with:
-          timeout-minutes: 40
-          run: swift build --build-tests
+      - timeout-minutes: 40
+        run: swift build --build-tests
+      - if: always()
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 ```
-
-| Input of `swift-process` | Default | Use |
-| --- | --- | --- |
-| `run` | required | The script to run, as in the `run` of a step. bash runs it with `-e` and `-o pipefail`. |
-| `timeout-minutes` | `"0"` | Time limit of the script, in minutes. At the limit the step ends every process of the script and fails. 0 is no limit. |
-
-`swift-sweep` has no input, and never fails the step.
 
 ## The `swift-dependencies` action
 
-Use this action directly, before the build, if your repository writes its own
-CI steps instead of calling `swift-ci.yaml`.
+Use this action directly, one time in a job and before the first
+`swift package resolve`, if your repository writes its own CI steps instead of
+calling `swift-ci.yaml`.
 
 ```yaml
-      - uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+      - timeout-minutes: 60
+        continue-on-error: true
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
         with:
-          package-path: IntegrationTests
           mirrors: https://github.com/ggml-org/llama.cpp.git
+      - timeout-minutes: 10
+        run: swift package resolve || swift package resolve
 ```
 
 | Input | Default | Use |
 | --- | --- | --- |
-| `package-path` | `""` | Path given to `swift package resolve` as `--package-path`. Leave empty to resolve the package in the working directory. |
-| `attempt-timeout-minutes` | `"10"` | Time limit of each of the two attempts of `swift package resolve`, in minutes. |
 | `mirrors` | `""` | URLs of the git repositories to keep a local copy of, separated by spaces or newlines. |
 
-The action fails the step only when `swift package resolve` fails two times. A
-local copy that cannot be made or refreshed is a warning, and git then reads
-the network.
+The action never fails by itself. A local copy that cannot be made or
+refreshed is a warning, and git then reads the network. The first job on a
+runner clones each repository from the network, so give the step a long
+`timeout-minutes`, and `continue-on-error: true` for the case that it reaches
+that limit.
