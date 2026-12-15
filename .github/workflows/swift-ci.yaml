@@ -435,6 +435,9 @@ jobs:
 
       - name: Upload the hang samples
         if: always() && inputs.test-sample-after-minutes > 0
+        # The account's artifact storage has a quota. An upload it refuses loses
+        # the sample files of this run, and never decides the result of the job.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: test-hang-samples
@@ -610,6 +613,9 @@ jobs:
 
       - name: Upload the integration hang samples
         if: always() && inputs.integration-gate-env == '' && inputs.integration-sample-after-minutes > 0
+        # A full artifact storage quota loses the sample files of this run, and
+        # never decides the result of the job.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: integration-hang-samples
@@ -643,6 +649,9 @@ jobs:
       # after both test steps above, because exactly one of the two ran.
       - name: Upload the integration artifacts
         if: always() && inputs.integration-artifacts-path != ''
+        # A full artifact storage quota loses the forensic files of this run, and
+        # never decides the result of the job.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: integration-artifacts
@@ -700,8 +709,19 @@ jobs:
         if: contains(fromJSON(inputs.examples-ios), matrix.example)
         run: ./Examples/Scripts/build-example-ios.sh ${{ matrix.example }}
 
+      # The failed tests and the build errors of the bundles, in the job log,
+      # so the failure reads without the artifact. The step never fails.
+      - name: Print the failures in the result bundles
+        if: failure()
+        uses: swissarmyhammer/workflows/.github/actions/xcresult-summary@main
+        with:
+          path: .build/examples/${{ matrix.example }}
+
       - name: Upload the result bundles
         if: failure()
+        # A full artifact storage quota loses the bundles of this run. The leg
+        # failed already; the summary above keeps the failure readable.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: examples-${{ matrix.example }}-results

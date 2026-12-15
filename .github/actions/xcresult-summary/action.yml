@@ -1,0 +1,25 @@
+name: Xcode result bundle summary
+description: >
+  Prints what failed in the `.xcresult` bundles of a folder into the job log:
+  the errors of the build, the counts of the tests, and each failed test with
+  its failure text. Use it in an `if: failure()` step before the upload of the
+  bundles, so the failure reads without the artifact.
+
+  The step never fails. A folder with no bundle, a bundle that cannot be read,
+  and an Xcode with no `xcresulttool get test-results` each print a note.
+
+inputs:
+  path:
+    description: The folder that holds the `.xcresult` bundles.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Print the summary of the result bundles
+      shell: bash
+      env:
+        XCRESULT_FOLDER: ${{ inputs.path }}
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/xcresult_summary.py" "$XCRESULT_FOLDER" \
+          || echo "note: the summary of the result bundles did not run"

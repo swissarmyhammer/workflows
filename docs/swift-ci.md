@@ -281,6 +281,52 @@ failure, after a time limit, and after a cancellation. Thus a run that hangs
 for 30 minutes with no output still keeps the files that show what happened.
 A run that writes no file uploads nothing, and the job stays green.
 
+## An upload never decides the result of a job
+
+The workflow uploads four artifacts: `test-hang-samples`,
+`integration-hang-samples`, `integration-artifacts`, and
+`examples-<example>-results` (the `.xcresult` bundles of a failed examples
+leg). The Actions artifact storage of an account has a quota for the billing
+period. When it is used up, GitHub refuses each new upload, and deleting
+artifacts does not free it before the period ends.
+
+So each upload step has `continue-on-error: true`. An upload that GitHub
+refuses shows as a warning on the step, the files of that run are lost, and
+the job keeps the result that its tests gave it.
+
+A failed examples leg stays readable without its artifact. Before the upload,
+the `xcresult-summary` action prints into the job log, for each bundle in
+`.build/examples/<example>/`, the errors of the build, the counts of the
+tests, and each failed test with the first 12 lines of its failure text:
+
+```
+== BoardApp-build.xcresult
+  no build error and no failed test in this bundle
+== BoardApp-test.xcresult
+  15 tests: 14 passed, 1 failed, 0 skipped, 0 expected failures
+  FAILED BoardAppUITests: BoardUITests/testDragMovesTheCard()
+      XCTAssertTrue failed
+```
+
+The action reads the bundles with `xcrun xcresulttool get build-results` and
+`xcrun xcresulttool get test-results summary` (Xcode 16 and later). It never
+fails the step: a folder with no bundle, a bundle that cannot be read, and an
+Xcode without those subcommands each print a note. Any workflow can use it:
+
+```yaml
+      - name: Print the failures in the result bundles
+        if: failure()
+        uses: swissarmyhammer/workflows/.github/actions/xcresult-summary@main
+        with:
+          path: .build/results
+```
+
+To run the tests of the action:
+
+```sh
+python3 -I tests/xcresult-summary/test_xcresult_summary.py
+```
+
 ```yaml
 jobs:
   ci:
