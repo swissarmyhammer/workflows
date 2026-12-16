@@ -189,10 +189,9 @@ on:
           job: the job builds the package and runs
           `swift test --package-path` on it, and integration-filter,
           integration-skip and integration-no-parallel apply to that run.
-          The UNIT job also builds this package on every run, because the
-          root build does not compile a nested package, and a broken
-          integration test must not stay unseen between runs. Cannot be
-          combined with integration-gate-env.
+          The unit job does not build this package: a compile error in it
+          shows in the integration job. Cannot be combined with
+          integration-gate-env.
         required: false
         type: string
         default: ""
@@ -482,29 +481,6 @@ jobs:
           if-no-files-found: ignore
           # The stacks are in the log too; the files are for the next look only.
           retention-days: 1
-
-      # The root build does not compile a nested integration package, so a
-      # broken integration test would stay unseen between runs. Build the
-      # package on every run.
-      - name: Clean the build directory of the nested integration package
-        if: inputs.integration-package-path != ''
-        run: rm -rf '${{ inputs.integration-package-path }}/.build'
-
-      - name: Get the dependencies of the nested integration package
-        if: inputs.integration-package-path != ''
-        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
-        run: |
-          swift package resolve --package-path '${{ inputs.integration-package-path }}' || {
-            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
-            build='${{ inputs.integration-package-path }}/.build'
-            rm -rf "$build/checkouts" "$build/repositories" "$build/workspace-state.json"
-            swift package resolve --package-path '${{ inputs.integration-package-path }}'
-          }
-
-      - name: Build the nested integration package
-        if: inputs.integration-package-path != ''
-        timeout-minutes: ${{ inputs.build-timeout-minutes }}
-        run: swift build --package-path '${{ inputs.integration-package-path }}' --build-tests
 
       - name: Build additional example targets
         if: inputs.example-targets != ''

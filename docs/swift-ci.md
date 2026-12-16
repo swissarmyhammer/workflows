@@ -70,12 +70,9 @@ path. Set `integration-package-path`, and the integration job builds that
 package and runs `swift test --package-path` on it. `integration-filter`,
 `integration-skip` and `integration-no-parallel` apply to that run.
 
-The workflow enforces the two requirements of this shape:
-
-- The unit job builds the integration package on EVERY run. The root build
-  does not compile these tests. Without this build step, the tests can break
-  between runs, and no run shows the breakage.
-- The integration job runs after the unit job, through `needs:`.
+The integration job runs after the unit job, through `needs:`, and it is the
+only job that builds the integration package. The root build does not compile
+these tests, so a compile error in them shows in the integration job.
 
 ```yaml
 jobs:
@@ -93,7 +90,7 @@ both probe names (`default.metallib` and `mlx.metallib`), before the tests
 run.
 
 A repository that writes its own CI steps instead of calling `swift-ci.yaml`
-must obey the same two requirements itself.
+must run its integration package after its unit tests too.
 
 ### A suite that starts an executable of the root package
 
