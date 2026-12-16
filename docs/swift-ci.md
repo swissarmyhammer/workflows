@@ -133,9 +133,19 @@ jobs:
       integration-runs-on: '["self-hosted","macOS","large-memory"]'
 ```
 
-The unit and example jobs keep `[self-hosted, macOS]`, so they still run on
-any runner. When every large runner is busy, the integration job waits for
-one.
+The unit job keeps `[self-hosted, macOS]`, so it still runs on any runner.
+When every large runner is busy, the integration job waits for one.
+
+### A suite that needs the screen
+
+Several runners can share one Mac. They then share its one screen and its one
+key window, and a click or a key of one job can land in the window of another.
+One runner of each Mac therefore has the label `screen`. The example jobs
+always ask for it. An integration suite that opens windows asks for it too:
+
+```yaml
+      integration-runs-on: '["self-hosted","macOS","screen"]'
+```
 
 ## `swift test` exits 0 when it matches nothing
 

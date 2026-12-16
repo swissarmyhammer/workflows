@@ -201,8 +201,11 @@ on:
           '["self-hosted","macOS","large-memory"]'). GitHub gives the job
           only to a runner that has every label. Set this for a suite that
           needs a runner with more memory than some runners of the pool have,
-          such as a real-model suite. The unit and example jobs keep the
-          default labels, so they still run on any runner.
+          such as a real-model suite. A suite that opens windows or sends
+          clicks and keys asks for '["self-hosted","macOS","screen"]': one
+          runner of each Mac has that label, so no other job takes the key
+          window. The example jobs always ask for `screen`; the unit job runs
+          on any runner.
         required: false
         type: string
         default: '["self-hosted","macOS"]'
@@ -717,7 +720,10 @@ jobs:
   examples:
     name: Examples (${{ matrix.example }})
     if: inputs.examples != ''
-    runs-on: [self-hosted, macOS]
+    # An example leg can open windows and send clicks and keys. Several runners
+    # can share one Mac, and its one screen and one key window with it, so only
+    # one runner of each Mac has the label `screen`.
+    runs-on: [self-hosted, macOS, screen]
     timeout-minutes: ${{ inputs.examples-timeout-minutes }}
     strategy:
       fail-fast: false
