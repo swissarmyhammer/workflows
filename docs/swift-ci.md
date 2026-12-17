@@ -264,10 +264,12 @@ things before they build:
    safe: a job waits for a job that makes the copy, and does not wait for a
    job that fetches into it. The step has `timeout-minutes: 60` and
    `continue-on-error: true`. With no copy, git reads the network.
-2. One step for each package runs `swift package resolve`, and runs it one
-   more time, from no dependency state in `.build`, when the first attempt
-   fails. The step has a limit of `resolve-timeout-minutes` for the two
-   attempts together.
+2. One step for each package runs `swift package resolve`, in up to three
+   attempts. Each attempt has a quarter of `resolve-timeout-minutes`: a fetch
+   that GitHub stopped answering ends there, with its child processes, and
+   the next attempt goes on from what was fetched. An attempt that fails
+   starts again from no dependency state in `.build`. The step has a limit
+   of `resolve-timeout-minutes` for all attempts together.
 
 The build step that follows fetches nothing, and has a limit of
 `build-timeout-minutes`.
@@ -406,7 +408,7 @@ runs `swift test` with no selectors.
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
 | `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
-| `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step tries one more time when the first attempt fails; the limit is for the two attempts together. |
+| `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step makes up to three attempts, each with a quarter of this limit, so a fetch that stalls ends and is tried again; the limit is for all attempts together. |
 | `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
 | `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
 | `integration-artifacts-path` | string | `""` | Path that the integration job uploads as an artifact after the tests. Setting this keeps the forensic files of a failed run. |

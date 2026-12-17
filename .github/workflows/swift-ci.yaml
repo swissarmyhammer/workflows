@@ -313,8 +313,9 @@ on:
         description: >
           Time limit, in minutes, of the step that gets the dependencies of
           a package with `swift package resolve`. Each job resolves each
-          package before it builds, and tries one more time when the first
-          attempt fails. The limit is for the two attempts together.
+          package before it builds, in up to three attempts. Each attempt
+          has a quarter of this limit, so that a fetch that stalls ends and
+          is tried again; the limit is for all attempts together.
         required: false
         type: number
         default: 10
@@ -434,17 +435,32 @@ jobs:
         with:
           mirrors: ${{ inputs.dependency-mirrors }}
 
-      # Before each build: `swift package resolve` with a time limit, and one
-      # more time when it fails, because a clone that stopped leaves a
-      # checkout that SwiftPM cannot use. The build then fetches nothing.
+      # Before each build: `swift package resolve`, in up to three attempts,
+      # each with its own time limit: a fetch that stalls ends and is tried
+      # again, and a clone that failed starts again from no state, because it
+      # leaves a checkout that SwiftPM cannot use. The build then fetches
+      # nothing.
       - name: Get the dependencies
         timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
         run: |
-          swift package resolve || {
-            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
-            rm -rf .build/checkouts .build/repositories .build/workspace-state.json
-            swift package resolve
-          }
+          # One attempt may stall for ever on a fetch that GitHub stopped
+          # answering. So each attempt has its own limit, and a stalled one
+          # is tried again on the state it left: what it fetched is kept.
+          # Only an attempt that FAILED starts again from no state.
+          resolve() { /usr/bin/timeout "$1" swift package resolve; }
+          attempt_seconds=$(( ${{ inputs.resolve-timeout-minutes }} * 60 / 4 ))
+          for attempt in 1 2 3; do
+            resolve "$attempt_seconds" && exit 0
+            status=$?
+            if [ "$status" -eq 124 ]; then
+              echo "::warning::attempt $attempt stalled for $attempt_seconds s; trying again on what it fetched"
+            else
+              echo "::warning::attempt $attempt failed (exit $status); trying again from no dependency state"
+              rm -rf .build/checkouts .build/repositories .build/workspace-state.json
+            fi
+          done
+          echo "::error::the dependencies did not resolve in three attempts"
+          exit 1
 
       - name: Build (incl. tests)
         timeout-minutes: ${{ inputs.build-timeout-minutes }}
@@ -576,11 +592,24 @@ jobs:
         if: inputs.integration-package-path == '' || inputs.integration-root-products != ''
         timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
         run: |
-          swift package resolve || {
-            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
-            rm -rf .build/checkouts .build/repositories .build/workspace-state.json
-            swift package resolve
-          }
+          # One attempt may stall for ever on a fetch that GitHub stopped
+          # answering. So each attempt has its own limit, and a stalled one
+          # is tried again on the state it left: what it fetched is kept.
+          # Only an attempt that FAILED starts again from no state.
+          resolve() { /usr/bin/timeout "$1" swift package resolve; }
+          attempt_seconds=$(( ${{ inputs.resolve-timeout-minutes }} * 60 / 4 ))
+          for attempt in 1 2 3; do
+            resolve "$attempt_seconds" && exit 0
+            status=$?
+            if [ "$status" -eq 124 ]; then
+              echo "::warning::attempt $attempt stalled for $attempt_seconds s; trying again on what it fetched"
+            else
+              echo "::warning::attempt $attempt failed (exit $status); trying again from no dependency state"
+              rm -rf .build/checkouts .build/repositories .build/workspace-state.json
+            fi
+          done
+          echo "::error::the dependencies did not resolve in three attempts"
+          exit 1
 
       - name: Build tests
         if: inputs.integration-package-path == ''
@@ -597,12 +626,25 @@ jobs:
         if: inputs.integration-package-path != ''
         timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
         run: |
-          swift package resolve --package-path '${{ inputs.integration-package-path }}' || {
-            echo "::warning::the dependencies did not resolve; one more attempt, from no dependency state"
-            build='${{ inputs.integration-package-path }}/.build'
-            rm -rf "$build/checkouts" "$build/repositories" "$build/workspace-state.json"
-            swift package resolve --package-path '${{ inputs.integration-package-path }}'
-          }
+          # One attempt may stall for ever on a fetch that GitHub stopped
+          # answering. So each attempt has its own limit, and a stalled one
+          # is tried again on the state it left: what it fetched is kept.
+          # Only an attempt that FAILED starts again from no state.
+          build='${{ inputs.integration-package-path }}/.build'
+          resolve() { /usr/bin/timeout "$1" swift package resolve --package-path '${{ inputs.integration-package-path }}'; }
+          attempt_seconds=$(( ${{ inputs.resolve-timeout-minutes }} * 60 / 4 ))
+          for attempt in 1 2 3; do
+            resolve "$attempt_seconds" && exit 0
+            status=$?
+            if [ "$status" -eq 124 ]; then
+              echo "::warning::attempt $attempt stalled for $attempt_seconds s; trying again on what it fetched"
+            else
+              echo "::warning::attempt $attempt failed (exit $status); trying again from no dependency state"
+              rm -rf "$build/checkouts" "$build/repositories" "$build/workspace-state.json"
+            fi
+          done
+          echo "::error::the dependencies did not resolve in three attempts"
+          exit 1
 
       - name: Build the nested integration package
         if: inputs.integration-package-path != ''
