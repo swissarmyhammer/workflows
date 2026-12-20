@@ -16,8 +16,10 @@ specific to that package. Change a shared rule here, not in a package.
 - Run `swift package update` to bring a local checkout to the newest commits.
 - Never commit a `path:` dependency on a sibling package, or a SwiftPM mirror
   file. A nested package depends on its own root package by path.
-- A break that comes from the `main` of a dependency is a real break. Report it
-  with the name of the package. Do not hide it behind an old commit.
+- A break that comes from the `main` of a dependency is a real break. Fix it: in
+  the dependency when the fault is there, or in this package when the API changed
+  on purpose. Push the fix to `main`. Never go back to an old commit to make the
+  tests pass.
 
 ## Main, branches and breaks
 
