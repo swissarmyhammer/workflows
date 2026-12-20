@@ -204,8 +204,8 @@ on:
           such as a real-model suite. A suite that opens windows or sends
           clicks and keys asks for '["self-hosted","macOS","screen"]': one
           runner of each Mac has that label, so no other job takes the key
-          window. The example jobs always ask for `screen`; the unit job runs
-          on any runner.
+          window. The example jobs ask for the labels of examples-runs-on;
+          the unit job runs on any runner.
         required: false
         type: string
         default: '["self-hosted","macOS"]'
@@ -294,6 +294,17 @@ on:
         required: false
         type: string
         default: "[]"
+      examples-runs-on:
+        description: >
+          JSON array of the runner labels each examples leg asks for. The
+          default asks for `screen`, for examples that run UI tests: one
+          runner of each Mac has that label, so no other job takes the key
+          window. A caller whose `Scripts/test-examples.sh` only builds, and
+          opens no window, gives '["self-hosted","macOS"]': its legs then run
+          on any runner, and they do not check the UI session of the runner.
+        required: false
+        type: string
+        default: '["self-hosted","macOS","screen"]'
       examples-timeout-minutes:
         description: >
           Time limit of each examples leg, in minutes.
@@ -779,8 +790,9 @@ jobs:
     if: inputs.examples != ''
     # An example leg can open windows and send clicks and keys. Several runners
     # can share one Mac, and its one screen and one key window with it, so only
-    # one runner of each Mac has the label `screen`.
-    runs-on: [self-hosted, macOS, screen]
+    # one runner of each Mac has the label `screen`. A caller whose examples
+    # open no window asks for other labels through examples-runs-on.
+    runs-on: ${{ fromJSON(inputs.examples-runs-on) }}
     timeout-minutes: ${{ inputs.examples-timeout-minutes }}
     strategy:
       fail-fast: false
@@ -806,8 +818,10 @@ jobs:
           xcodebuild -version
 
       # XCUIApplication activates the app only in the console session with the
-      # screen unlocked. This stops the leg at once when either is not so.
+      # screen unlocked. This stops the leg at once when either is not so. A leg
+      # that does not ask for `screen` opens no window, so it skips the check.
       - name: Check the UI session of the runner
+        if: contains(fromJSON(inputs.examples-runs-on), 'screen')
         run: |
           console_user=$(stat -f %Su /dev/console)
           echo "Runner user: $(whoami). Console user: ${console_user}."

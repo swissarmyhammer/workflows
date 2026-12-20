@@ -140,11 +140,18 @@ When every large runner is busy, the integration job waits for one.
 
 Several runners can share one Mac. They then share its one screen and its one
 key window, and a click or a key of one job can land in the window of another.
-One runner of each Mac therefore has the label `screen`. The example jobs
-always ask for it. An integration suite that opens windows asks for it too:
+One runner of each Mac therefore has the label `screen`. The example jobs ask
+for it by default. An integration suite that opens windows asks for it too:
 
 ```yaml
       integration-runs-on: '["self-hosted","macOS","screen"]'
+```
+
+Examples that only build, and open no window, do not need the screen. They give
+other labels, and their legs then skip the check of the UI session:
+
+```yaml
+      examples-runs-on: '["self-hosted","macOS"]'
 ```
 
 ## `swift test` exits 0 when it matches nothing
