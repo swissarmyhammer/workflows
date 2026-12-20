@@ -16,10 +16,25 @@ specific to that package. Change a shared rule here, not in a package.
 - Run `swift package update` to bring a local checkout to the newest commits.
 - Never commit a `path:` dependency on a sibling package, or a SwiftPM mirror
   file. A nested package depends on its own root package by path.
-- A break that comes from the `main` of a dependency is a real break. Fix it: in
-  the dependency when the fault is there, or in this package when the API changed
-  on purpose. Push the fix to `main`. Never go back to an old commit to make the
-  tests pass.
+- A break that comes from the `main` of a dependency is a real break. Fix it, as
+  the next section says.
+
+## Really fix a break
+
+When a build or a test breaks, fix the cause. Do not make the break invisible.
+
+- Find the fault and fix it where it is, also when that is another package of
+  this family. When an API changed on purpose, change the code that calls it.
+  Push the fix to `main`.
+- These are not fixes: an old commit of a dependency, a committed
+  `Package.resolved`, a skipped, weakened or deleted test, a known-issue mark, a
+  longer time limit, a run started again until it is green, or a check taken out
+  of CI.
+- Red CI that shows a real fault is correct. Green CI that hides one is worse.
+- A break is fixed when the check that failed passes on the newest commits.
+- Run a job again without a change only when the log shows that the cause was the
+  network or the runner.
+- Before you fix another package, see that nobody works on the same break.
 
 ## Main, branches and breaks
 
