@@ -36,5 +36,8 @@ jobs:
 
 ## Documentation
 
+The rules that all the Swift packages share, for the agents and the people who
+work on them: [AGENTS.md](AGENTS.md).
+
 The org test contract, the two accepted repository shapes, and every input of
 `swift-ci.yaml` and `swift-test`: [docs/swift-ci.md](docs/swift-ci.md).
