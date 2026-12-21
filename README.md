@@ -33,6 +33,7 @@ jobs:
 | `.github/actions/swift-test` | Run `swift test` with selectors, and fail a run that measured nothing. |
 | `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, so git reads them from the disk for the rest of the job. |
 | `.github/actions/swift-sweep` | At the start and at the end of a job, end the SwiftPM processes that stayed in the workspace. |
+| `bin/sah-build-remote`, `bin/sah-build` | Run a build or test command of a package on a remote build Mac, or in a local build slot. See "Remote runs" in [AGENTS.md](AGENTS.md). |
 
 ## Documentation
 

@@ -1,0 +1,21 @@
+#!/bin/zsh
+# Runs a build or test command of the package in the current folder on THIS Mac, in one of a few
+# build slots, so that the sessions of all packages do not build at the same time.
+# Use: <workflows>/bin/sah-build swift test --filter X
+# It waits for a free slot, runs the command there, shows its output, and ends with its exit status.
+# sah-build-remote (in the same folder) reads the slot list below (the `for i in ...; do` line) to count the slots,
+# and counts the holders by their `lockf` command line. Keep both shapes when you change this file.
+# NEVER edit this file in place: zsh reads a script while it runs. Write a new file, then mv it over.
+# Restored 2026-12-14 by the coordinator: the file was gone from /tmp. In git since 2026-12-21 (^3v3x1qc).
+(( $# )) || { print -u2 "sah-build: give a command to run"; exit 64 }
+while true; do
+  for i in 1 2 3 4; do
+    /usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build.$i "$@"
+    code=$?
+    # lockf gives 75 (EX_TEMPFAIL) when the slot is held; any other status is the command's own.
+    (( code == 75 )) || exit $code
+  done
+  # Each slot is held: wait for one holder to end, then try again. No timed poll: `wait` on a
+  # lockf that blocks on slot 1 returns as soon as that slot is free.
+  /usr/bin/lockf -s /tmp/swissarmyhammer-build.1 /usr/bin/true
+done

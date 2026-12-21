@@ -85,6 +85,35 @@ The user's decision, given many times: no redundant security.
 - When the work ends, nothing of it stays behind: no shell, no watcher, no
   worktree, no branch.
 
+## Remote runs
+
+`bin/sah-build-remote` runs a build or test command of the package in the
+current folder on a remote build Mac. `bin/sah-build` runs it on this Mac, in one
+of a few local build slots. Both are in git here. Never run a copy in `/tmp`: a
+reboot or a clean of `/tmp` removes it.
+
+```
+SAH_REMOTE_HOST=runner@m3u1.local /usr/bin/timeout 3000 ../workflows/bin/sah-build-remote swift test --build-system native
+```
+
+- Give the path of the file in your checkout of this repository. From a
+  worktree in another folder, give the absolute path.
+- The script copies the source (no `.build`, no `.git`) to
+  `~/sah-remote/<id>/<name>` on the remote Mac. `<id>` is `md5` of the local
+  folder cut to ten characters; `<name>` is the name of the local folder.
+- It runs the command through `~/sah-remote/bin/slot` (or `slot-all`,
+  `window-slot`) and `~/sah-remote/bin/run-logged` of the remote Mac, and ends
+  with the status of the command.
+- `SAH_REMOTE_HOST=<host>` names the Mac. With no host, a run takes the first
+  free slot of `runner@m3u1.local` or `m5u1.local`.
+- `SAH_REMOTE_WINDOW=1`: a hosted window or UI test. The run waits in the window
+  line of the Mac, so that only one run at a time uses the screen.
+- `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of m5u1 and runs alone.
+- Exit 73: low disk on the remote Mac (below 10 GiB free, or below 15 GiB for a
+  new copy), or a long queue on the named Mac. Exit 76: another remote run of
+  the same folder is at work.
+- When the work ends, remove the remote copy by its exact path.
+
 ## Tasks and CI
 
 - Work on the task cards at all times. Every open card has someone on it.
