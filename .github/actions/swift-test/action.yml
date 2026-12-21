@@ -35,6 +35,17 @@ inputs:
       the same way as a hang.
     required: false
     default: "false"
+  max-parallel-width:
+    description: >
+      The largest number of test cases that Swift Testing runs at one time, a
+      whole number above 0. A test case then waits for its turn before its
+      time limit starts. The step gives the value to the test process as
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH, an experimental setting
+      of Swift Testing: a later Swift can drop it, and then the tests run as
+      with no value. When `no-parallel` is `true`, Swift Testing runs one test
+      case at a time and does not use this value. Leave empty to set nothing.
+    required: false
+    default: ""
   package-path:
     description: >
       Path to the package to test, passed to `swift test` as
@@ -63,6 +74,7 @@ runs:
         SWIFT_TEST_FILTER: ${{ inputs.filter }}
         SWIFT_TEST_SKIP: ${{ inputs.skip }}
         SWIFT_TEST_NO_PARALLEL: ${{ inputs.no-parallel }}
+        SWIFT_TEST_MAX_PARALLEL_WIDTH: ${{ inputs.max-parallel-width }}
         SWIFT_TEST_PACKAGE_PATH: ${{ inputs.package-path }}
         SWIFT_TEST_SAMPLE_AFTER_MINUTES: ${{ inputs.sample-after-minutes }}
       run: |
@@ -80,6 +92,19 @@ runs:
         for pattern in ${SWIFT_TEST_SKIP:-}; do args+=(--skip "$pattern"); done
         set +f
         if [ "${SWIFT_TEST_NO_PARALLEL:-false}" = "true" ]; then args+=(--no-parallel); fi
+
+        # Swift Testing reads the width from its environment and silently
+        # ignores a value that is not a whole number above 0, so the step
+        # refuses such a value here. An empty input exports nothing.
+        width="${SWIFT_TEST_MAX_PARALLEL_WIDTH:-}"
+        if [ -n "$width" ]; then
+          if ! [[ "$width" =~ ^0*[1-9][0-9]*$ ]]; then
+            echo "::error::max-parallel-width must be a whole number above 0, not '$width'"
+            exit 1
+          fi
+          export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width"
+          echo "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$width"
+        fi
 
         # `${args[@]+...}` keeps bash 3.2, which is the bash on a macOS
         # runner, from calling an empty array unbound under `set -u`.

@@ -406,12 +406,14 @@ runs `swift test` with no selectors.
 | `test-filter` | string | `""` | `--filter` selectors for the unit test job. Separate them with spaces or newlines. |
 | `test-skip` | string | `""` | `--skip` selectors for the unit test job. |
 | `test-no-parallel` | boolean | `false` | Give `--no-parallel` to the unit test job. |
+| `test-max-parallel-width` | string | `""` | The largest number of test cases that Swift Testing runs at one time in the unit test job, a whole number above 0. Experimental: see [A bound on the tests that run at one time](#a-bound-on-the-tests-that-run-at-one-time). |
 | `swift-error-backtraces` | boolean | `false` | Set to `true` to let Swift Testing record a backtrace for each thrown Swift error, so a test that fails on a thrown error shows where the error was thrown from. Off by default: see [Thrown errors carry no backtrace](#thrown-errors-carry-no-backtrace). |
 | `test-timeout-minutes` | number | `360` | Time limit of the `swift test` step of the unit job, in minutes. |
 | `test-sample-after-minutes` | number | `0` | When above 0, a unit `swift test` still running after this many minutes is taken as hung: the step samples and kills the test processes in the workspace of the job, and the job uploads the samples as `test-hang-samples`. |
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
 | `integration-skip` | string | `""` | `--skip` selectors for the integration job. Setting this runs the job. |
 | `integration-no-parallel` | boolean | `false` | Give `--no-parallel` to the integration job. |
+| `integration-max-parallel-width` | string | `""` | The same bound as `test-max-parallel-width`, for the integration job. |
 | `integration-package-path` | string | `""` | Path to a nested integration package. Setting this runs the integration job. |
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
@@ -431,6 +433,27 @@ Set `test-no-parallel` or `integration-no-parallel` for a test target that lets
 only one test hold a resource at a time. Swift Testing starts the time limit of
 a test before the test takes such a turnstile. Thus a parallel run spends the
 limit on queue time, and a queued suite fails in the same way as a hang.
+
+### A bound on the tests that run at one time
+
+Set `test-max-parallel-width` or `integration-max-parallel-width` for a large
+suite whose tests pass their time limits on an idle runner and fail them on a
+busy one. With no bound, Swift Testing starts all test cases at once, and the
+time limit of each test case starts with it, so the limit also counts the time
+that the test waits for a thread. With a bound, a test case waits for its turn
+before its time limit starts.
+
+The step gives the value to the test process as
+`SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`. Swift Testing marks this
+variable as experimental, so a later Swift can drop it. Then the suite runs as
+with no input. A value that is not a whole number above 0 fails the step. With
+`test-no-parallel` or `integration-no-parallel` set, Swift Testing runs one
+test case at a time and does not use the bound.
+
+FoundationModelsMultitool has about 6,200 tests and sets 64, two times the 32
+cores of its runner. In one measurement, the longest test body of its two
+slowest suites went from about 15 s to less than 1.5 s, and the whole run took
+about as long as before.
 
 ## The legacy integration inputs
 
@@ -471,6 +494,7 @@ calling `swift-ci.yaml`.
 | `filter` | `""` | `--filter` selectors, separated by spaces or newlines. |
 | `skip` | `""` | `--skip` selectors, separated by spaces or newlines. |
 | `no-parallel` | `"false"` | Set to `true` to give `--no-parallel`. |
+| `max-parallel-width` | `""` | The largest number of test cases that Swift Testing runs at one time, a whole number above 0. The step exports it as `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`. Leave empty to set nothing. |
 | `package-path` | `""` | Path given as `--package-path`. Leave empty to test the package in the working directory. |
 | `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process whose working directory is inside `$GITHUB_WORKSPACE` into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills those processes. |
 

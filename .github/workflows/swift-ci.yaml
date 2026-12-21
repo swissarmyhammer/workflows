@@ -45,6 +45,20 @@ on:
         required: false
         type: boolean
         default: false
+      test-max-parallel-width:
+        description: >
+          The largest number of test cases that Swift Testing runs at one
+          time in the unit test job, a whole number above 0. A test case
+          then waits for its turn before its time limit starts. The value
+          goes to the test process as
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH, an experimental
+          setting of Swift Testing: a later Swift can drop it, and then the
+          tests run as with no value. When test-no-parallel is true, Swift
+          Testing runs one test case at a time and does not use this value.
+          Leave empty to set nothing.
+        required: false
+        type: string
+        default: ""
       swift-error-backtraces:
         description: >
           Set to true to let Swift Testing record a backtrace for each thrown
@@ -160,6 +174,20 @@ on:
         required: false
         type: boolean
         default: false
+      integration-max-parallel-width:
+        description: >
+          The largest number of test cases that Swift Testing runs at one
+          time in the integration job, a whole number above 0. A test case
+          then waits for its turn before its time limit starts. The value
+          goes to the test process as
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH, an experimental
+          setting of Swift Testing: a later Swift can drop it, and then the
+          tests run as with no value. When integration-no-parallel is true,
+          Swift Testing runs one test case at a time and does not use this
+          value. Leave empty to set nothing.
+        required: false
+        type: string
+        default: ""
       integration-timeout-minutes:
         description: >
           Time limit, in minutes, of the step that runs the selected
@@ -501,6 +529,7 @@ jobs:
           filter: ${{ inputs.test-filter }}
           skip: ${{ inputs.test-skip }}
           no-parallel: ${{ inputs.test-no-parallel }}
+          max-parallel-width: ${{ inputs.test-max-parallel-width }}
           sample-after-minutes: ${{ inputs.test-sample-after-minutes }}
 
       - name: Upload the hang samples
@@ -725,6 +754,7 @@ jobs:
           filter: ${{ inputs.integration-filter }}
           skip: ${{ inputs.integration-skip }}
           no-parallel: ${{ inputs.integration-no-parallel }}
+          max-parallel-width: ${{ inputs.integration-max-parallel-width }}
           sample-after-minutes: ${{ inputs.integration-sample-after-minutes }}
 
       - name: Upload the integration hang samples
