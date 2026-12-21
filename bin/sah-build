@@ -8,6 +8,15 @@
 # NEVER edit this file in place: zsh reads a script while it runs. Write a new file, then mv it over.
 # Restored 2026-12-14 by the coordinator: the file was gone from /tmp. In git since 2026-12-21 (^3v3x1qc).
 (( $# )) || { print -u2 "sah-build: give a command to run"; exit 64 }
+# Each git command of the build gets `submodule.recurse=false` (TestudoApp ^bztm7m7). SwiftPM and the package
+# resolution of xcodebuild move a package clone with a plain `git checkout -f <revision>`, and then run
+# `git submodule update --init --recursive`, which fetches a missing submodule commit. With `submodule.recurse=true`
+# in the global git configuration, the checkout itself goes into the submodule with `git read-tree`, which never
+# fetches: an older clone of mlx-swift then fails with "failed to unpack tree object <sha>". The GIT_CONFIG_*
+# variables of git-config(1) override the global configuration; a setting of the caller in them stays.
+gitsetting=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$gitsetting=submodule.recurse" "GIT_CONFIG_VALUE_$gitsetting=false"
+export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
 while true; do
   for i in 1 2 3 4; do
     /usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build.$i "$@"
