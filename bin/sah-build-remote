@@ -171,7 +171,10 @@ for v in ${(k)parameters[(R)*export*]}; do
 done
 # Each git command of the remote run gets `submodule.recurse=false`, as in `sah-build` beside this file (TestudoApp
 # ^aptbfbg): the account of m5u1 sets it to true, and SwiftPM then cannot move an older clone of mlx-swift.
-fwd+="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=submodule.recurse GIT_CONFIG_VALUE_0=false "
+# It also gets `maintenance.autoDetach=false`, as in `sah-build`: a background maintenance of git changes the shared
+# SwiftPM cache while SwiftPM copies from it, and SwiftPM then clones the package from the network.
+fwd+="GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=submodule.recurse GIT_CONFIG_VALUE_0=false "
+fwd+="GIT_CONFIG_KEY_1=maintenance.autoDetach GIT_CONFIG_VALUE_1=false "
 fwdvars=$fwd
 # v35 (2026-12-16): the test for a wait limit quoted its value for this shell and not for the remote one, so a
 # window run (two limits, two words) failed it with '[: too many arguments' and was REFUSED with 'the queue is

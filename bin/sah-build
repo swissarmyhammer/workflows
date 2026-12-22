@@ -14,9 +14,17 @@
 # in the global git configuration, the checkout itself goes into the submodule with `git read-tree`, which never
 # fetches: an older clone of mlx-swift then fails with "failed to unpack tree object <sha>". The GIT_CONFIG_*
 # variables of git-config(1) override the global configuration; a setting of the caller in them stays.
-gitsetting=${GIT_CONFIG_COUNT:-0}
-export "GIT_CONFIG_KEY_$gitsetting=submodule.recurse" "GIT_CONFIG_VALUE_$gitsetting=false"
-export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
+# Each git command also gets `maintenance.autoDetach=false`, as in swift-ci.yaml. SwiftPM fetches a package into its
+# shared cache, then copies that repository into .build. After a fetch, git starts `git maintenance run --auto`, which
+# by default goes on in the background: it repacks objects and removes objects/maintenance.lock while SwiftPM copies.
+# The copy then fails ("skipping cache due to an error: The file “maintenance.lock” doesn’t exist"), and SwiftPM clones
+# the package from the network. With false, the maintenance ends before `git fetch` returns. Do not use
+# `maintenance.auto=false` for this: the cache then gets no maintenance, and its loose objects only grow.
+for setting in submodule.recurse maintenance.autoDetach; do
+  gitsetting=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$gitsetting=$setting" "GIT_CONFIG_VALUE_$gitsetting=false"
+  export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
+done
 while true; do
   for i in 1 2 3 4; do
     /usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build.$i "$@"
