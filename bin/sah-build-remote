@@ -156,8 +156,10 @@ if (( retry )); then retry=0; continue; fi
 if [[ $code -eq 73 && $exclseen -eq 1 && -n $maxwait ]]; then round=$((round+1)); /bin/sleep $slotwait; continue; fi
 if [[ $code -eq 73 ]]; then print -u2 "sah-build-remote: run this command here through $localbuild"; exit 73; fi
 [[ $code -eq 0 ]] || exit 75
+# The logs of the sah server in .sah are left out: they are not source, and they grow to gigabytes (4.8 GB in
+# EditorKit on 2026-12-22, where twelve copies at one time took more than 16 minutes).
 /usr/bin/rsync -a --delete -e "/usr/bin/ssh ${sshopts[*]}" \
-  --exclude '/.build' --exclude '.build/' --exclude '/.git' --exclude '/.claude/worktrees' --exclude '/.ralph' --exclude '.code-context/' --exclude '*.db-shm' --exclude '*.db-wal' --exclude '/.kanban' --exclude '.swiftpm/xcode' --exclude 'DerivedData' \
+  --exclude '/.sah/*.log' --exclude '/.build' --exclude '.build/' --exclude '/.git' --exclude '/.claude/worktrees' --exclude '/.ralph' --exclude '.code-context/' --exclude '*.db-shm' --exclude '*.db-wal' --exclude '/.kanban' --exclude '.swiftpm/xcode' --exclude 'DerivedData' \
   $src/ $host:$dest/ || { print -u2 "sah-build-remote: the copy to $host failed"; exit 74 }
 # FORWARDED VARIABLES: ssh sends only the command words, so a variable that the caller set HERE never reached
 # the remote run (ACPAgent, 2026-12-09: SWIFT_BACKTRACE was set on each gate run and did nothing there).
