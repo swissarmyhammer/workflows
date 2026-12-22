@@ -25,14 +25,32 @@ for setting in submodule.recurse maintenance.autoDetach; do
   export "GIT_CONFIG_KEY_$gitsetting=$setting" "GIT_CONFIG_VALUE_$gitsetting=false"
   export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
 done
+# THE FIRST FREE SLOT, IN ARRIVAL ORDER (2026-12-22), as in `slot` of the remote Macs. Before, a run that found each
+# slot held waited for slot 1 only: one stalled run there held back six runs for 45 minutes while other slots were
+# free. Now each run has a ticket <locks>.wait.<time>.<pid>, and looks at all slots each 2 seconds. It takes a slot
+# only when fewer older runs wait than slots are free. The ticket goes away when the run gets its slot; the ticket of
+# a run that was ended is removed by the next run that looks.
+locks=${SAH_BUILD_LOCKS:-/tmp/swissarmyhammer-build}   # a test gives its own
+zmodload zsh/datetime
+now=${EPOCHREALTIME/./}; now=${now[1,16]}
+ticket=$locks.wait.$now.$$
+: > $ticket || exit 70
+trap '/bin/rm -f $ticket' EXIT
 while true; do
-  for i in 1 2 3 4; do
-    /usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build.$i "$@"
-    code=$?
-    # lockf gives 75 (EX_TEMPFAIL) when the slot is held; any other status is the command's own.
-    (( code == 75 )) || exit $code
+  older=0
+  for f in $locks.wait.*(N); do
+    p=${f:e}; t=${${f%.*}:e}
+    (( t < now || (t == now && p < $$) )) || continue
+    if [[ $(/bin/ps -o command= -p $p 2>/dev/null) == *sah-build* ]]; then older=$((older+1)); else /bin/rm -f $f 2>/dev/null; fi
   done
-  # Each slot is held: wait for one holder to end, then try again. No timed poll: `wait` on a
-  # lockf that blocks on slot 1 returns as soon as that slot is free.
-  /usr/bin/lockf -s /tmp/swissarmyhammer-build.1 /usr/bin/true
+  # The words of this probe differ from the words of a holder (`-s -t 0`), which sah-build-remote counts.
+  free=0; for i in 1 2 3 4; do /usr/bin/lockf -t 0 -s $locks.$i /usr/bin/true 2>/dev/null && free=$((free+1)); done
+  if (( older >= free )); then /bin/sleep 2; continue; fi
+  for i in 1 2 3 4; do
+    /usr/bin/lockf -s -t 0 $locks.$i /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket "$@"
+    code=$?
+    # lockf gives 75 (EX_TEMPFAIL) when the slot is held. With no ticket the command ran, and 75 is its own status.
+    [[ $code -eq 75 && -e $ticket ]] || exit $code
+  done
+  /bin/sleep 2
 done

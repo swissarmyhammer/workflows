@@ -89,7 +89,8 @@ The user's decision, given many times: no redundant security.
 
 `bin/sah-build-remote` runs a build or test command of the package in the
 current folder on a remote build Mac. `bin/sah-build` runs it on this Mac, in one
-of a few local build slots. Both are in git here. Never run a copy in `/tmp`: a
+of a few local build slots: a run takes the first slot that becomes free, in the
+order of arrival. Both are in git here. Never run a copy in `/tmp`: a
 reboot or a clean of `/tmp` removes it.
 
 ```
