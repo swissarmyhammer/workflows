@@ -1,0 +1,52 @@
+#!/bin/sh
+# The last step before the command of a run: `sah-build` and `sah-build-remote` start it when the run HAS its slot.
+# Use: sah-build-limit <name> <time the run started to wait, in seconds since 1970> <limit in seconds, 0 = none> <command> ...
+# It writes one line when the run gets its slot, and one line when the limit ends the run. The limit counts only the
+# work: a `timeout` around sah-build also counts the wait in the line, and it ended runs at their link step
+# (TestudoApp ^qvgsr1b, 2026-12-22). At the limit, the command and each process under it get SIGTERM, and SIGKILL
+# after 10 seconds; the status is then 124, as from `timeout`. `timeout` itself is not used, because it does not reach
+# a process with its own process group, and SwiftPM starts the test process in one.
+# sah-build-remote sends the TEXT of this file to the remote Mac, so it needs nothing beside it.
+name=$1; since=$2; limit=$3; shift 3
+if [ "$limit" -gt 0 ]; then rule="its limit of $limit s starts now"; else rule="no limit (SAH_BUILD_TIMEOUT)"; fi
+echo "$name: $(date +%H:%M:%S) this run has its slot on $(hostname -s) after $(( $(date +%s) - since )) s of wait; $rule" >&2
+[ "$limit" -gt 0 ] || exec "$@"
+
+tree() { for k in $(/usr/bin/pgrep -P "$1"); do tree "$k"; done; echo "$1"; }
+end_run() {
+  pids=$(tree "$run")
+  kill $pids 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    left=""
+    for p in $pids; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+    [ -n "$left" ] || return 0
+    sleep 1
+  done
+  kill -9 $left 2>/dev/null
+}
+
+"$@" <&0 &
+run=$!
+over=0
+trap 'over=1' USR1
+main=$$
+(
+  nap=""
+  trap 'kill $nap 2>/dev/null; exit 0' TERM
+  sleep "$limit" </dev/null >/dev/null 2>&1 & nap=$!
+  wait "$nap"
+  kill -USR1 "$main"
+  echo "$name: $(date +%H:%M:%S) LIMIT: the run worked for $limit s (SAH_BUILD_TIMEOUT) and is ended now, with status 124" >&2
+  trap '' TERM
+  end_run
+) &
+watch=$!
+trap 'kill $watch 2>/dev/null; end_run; exit 143' TERM INT HUP
+# The signal of the watcher interrupts `wait`: wait again until the command itself is gone.
+while true; do
+  wait "$run"; code=$?
+  kill -0 "$run" 2>/dev/null || break
+done
+if [ "$over" = 1 ]; then wait "$watch"; exit 124; fi
+kill "$watch" 2>/dev/null
+exit "$code"

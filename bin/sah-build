@@ -8,6 +8,13 @@
 # NEVER edit this file in place: zsh reads a script while it runs. Write a new file, then mv it over.
 # Restored 2026-12-14 by the coordinator: the file was gone from /tmp. In git since 2026-12-21 (^3v3x1qc).
 (( $# )) || { print -u2 "sah-build: give a command to run"; exit 64 }
+# SAH_BUILD_TIMEOUT=<seconds>: a limit that starts when the run GETS ITS SLOT, so the wait in the line does not count
+# (a `timeout` around sah-build counts it). At the limit the run ends with status 124. The file `sah-build-limit` beside
+# this one starts the command, writes the line "this run has its slot", and ends the run at the limit.
+limit=${SAH_BUILD_TIMEOUT:-0}
+[[ $limit == <-> ]] || { print -u2 "sah-build: SAH_BUILD_TIMEOUT is a number of seconds, not '$limit'"; exit 64 }
+limiter=${0:A:h}/sah-build-limit
+[[ -r $limiter ]] || { print -u2 "sah-build: $limiter is missing"; exit 70 }
 # Each git command of the build gets `submodule.recurse=false` (TestudoApp ^bztm7m7). SwiftPM and the package
 # resolution of xcodebuild move a package clone with a plain `git checkout -f <revision>`, and then run
 # `git submodule update --init --recursive`, which fetches a missing submodule commit. With `submodule.recurse=true`
@@ -47,7 +54,8 @@ while true; do
   free=0; for i in 1 2 3 4; do /usr/bin/lockf -t 0 -s $locks.$i /usr/bin/true 2>/dev/null && free=$((free+1)); done
   if (( older >= free )); then /bin/sleep 2; continue; fi
   for i in 1 2 3 4; do
-    /usr/bin/lockf -s -t 0 $locks.$i /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket "$@"
+    /usr/bin/lockf -s -t 0 $locks.$i /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket \
+      /bin/sh $limiter sah-build ${now[1,10]} $limit "$@"
     code=$?
     # lockf gives 75 (EX_TEMPFAIL) when the slot is held. With no ticket the command ran, and 75 is its own status.
     [[ $code -eq 75 && -e $ticket ]] || exit $code

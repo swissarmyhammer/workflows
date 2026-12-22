@@ -12,6 +12,13 @@
 # test (xcodebuild, ad hoc signed) runs ONLY with SAH_REMOTE_WINDOW=1, which gives one run at a time the screen.
 # NOT for: a command that writes a result file that you read after it; a test that needs the
 # git data of the package itself; a test that needs a file of this Mac outside the package folder.
+# SAH_BUILD_TIMEOUT=<seconds>: a limit that starts when the run GETS ITS SLOT on the remote Mac, so the copy and the wait
+# in a line do not count (a `timeout` around this script counts both). At the limit the run ends with status 124. The
+# text of the file `sah-build-limit` beside this one goes to the remote Mac, starts `run-logged` there, writes the line
+# "this run has its slot", and ends the run at the limit.
+limit=${SAH_BUILD_TIMEOUT:-0}
+[[ $limit == <-> ]] || { print -u2 "sah-build-remote: SAH_BUILD_TIMEOUT is a number of seconds, not '$limit'"; exit 64 }
+limiter=$(<${0:A:h}/sah-build-limit) || exit 70
 src=$PWD
 localbuild=${0:A:h}/sah-build
 name=${src:t}
@@ -217,9 +224,10 @@ remote_end() {
   exit 143
 }
 trap remote_end TERM INT HUP
+start="/bin/sh -c ${(qq)limiter} sah-build-limit sah-build-remote $queuedat $limit "
 guard=""; yields_to_window $host && guard="/bin/zsh -c ${(q)windowguard} _ "
 exec 3<&0
-/usr/bin/ssh $sshopts $host "cd ${(q)dest} && b=\$HOME/sah-remote/$key/busy.\$\$ && : > \$b && trap '/bin/rm -f \$b' EXIT HUP TERM INT; /usr/bin/env SAH_QUEUED_AT=$queuedat $maxwait$fwdvars\$HOME/sah-remote/bin/$slotcmd $guard\$HOME/sah-remote/bin/run-logged ${(j: :)${(q)@}}; c=\$?; /bin/rm -f \$b; exit \$c" <&3 &
+/usr/bin/ssh $sshopts $host "cd ${(q)dest} && b=\$HOME/sah-remote/$key/busy.\$\$ && : > \$b && trap '/bin/rm -f \$b' EXIT HUP TERM INT; /usr/bin/env SAH_QUEUED_AT=$queuedat $maxwait$fwdvars\$HOME/sah-remote/bin/$slotcmd $guard$start\$HOME/sah-remote/bin/run-logged ${(j: :)${(q)@}}; c=\$?; /bin/rm -f \$b; exit \$c" <&3 &
 sshpid=$!
 wait $sshpid
 rc=$?

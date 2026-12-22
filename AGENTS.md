@@ -94,7 +94,7 @@ order of arrival. Both are in git here. Never run a copy in `/tmp`: a
 reboot or a clean of `/tmp` removes it.
 
 ```
-SAH_REMOTE_HOST=runner@m3u1.local /usr/bin/timeout 3000 ../workflows/bin/sah-build-remote swift test --build-system native
+SAH_BUILD_TIMEOUT=3000 SAH_REMOTE_HOST=runner@m3u1.local ../workflows/bin/sah-build-remote swift test --build-system native
 ```
 
 - Give the path of the file in your checkout of this repository. From a
@@ -113,6 +113,12 @@ SAH_REMOTE_HOST=runner@m3u1.local /usr/bin/timeout 3000 ../workflows/bin/sah-bui
   focus from the UI tests. With no host, the run takes a different Mac. With
   `SAH_REMOTE_HOST=m5u1.local`, it stops with exit 73. A run that already works
   on m5u1 when a window run comes goes on.
+- `SAH_BUILD_TIMEOUT=<seconds>`, for both scripts: a time limit that starts when
+  the run gets its slot. Use it for the limit of a run. A `timeout` around the
+  script also counts the wait in the line, so it can end a run that has just
+  started. The log has a line "this run has its slot", with the time of the
+  wait. At the limit it has a line "LIMIT", the run and all its processes end,
+  and the status is 124.
 - `SAH_REMOTE_WINDOW=1`: a hosted window or UI test. The run waits in the window
   line of the Mac, so that only one run at a time uses the screen.
 - `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of m5u1 and runs alone.
