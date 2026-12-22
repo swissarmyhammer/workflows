@@ -302,6 +302,26 @@ on:
         required: false
         type: string
         default: ""
+      docs-script:
+        description: >
+          Path, relative to the repository root, to the script that checks the
+          documentation of the whole package (e.g. 'Scripts/check-docs.sh').
+          Setting this runs the docs job, and ONLY that job: the unit job, the
+          integration job and the examples job do not run. The check of a
+          large package takes many minutes, so a caller sets this in a
+          separate workflow file that runs one time each night, and not in the
+          workflow of its pushes. The script gets no argument, and an exit
+          status other than 0 fails the job. Leave empty to run no docs job.
+        required: false
+        type: string
+        default: ""
+      docs-timeout-minutes:
+        description: >
+          Time limit, in minutes, of the step that runs docs-script. The
+          script also builds the package, from an empty build directory.
+        required: false
+        type: number
+        default: 45
       examples:
         description: >
           JSON array of example app names, e.g. '["TextPad", "Board"]'. Each
@@ -341,10 +361,10 @@ on:
         default: 60
       job-timeout-minutes:
         description: >
-          Time limit of the Build & test job and of the integration job, in
-          minutes. A job that stops (for example a dependency download that
-          receives no bytes) then frees the shared runner. The default of
-          GitHub is 360 minutes.
+          Time limit of the Build & test job, of the integration job and of
+          the docs job, in minutes. A job that stops (for example a
+          dependency download that receives no bytes) then frees the shared
+          runner. The default of GitHub is 360 minutes.
         required: false
         type: number
         default: 180
@@ -439,6 +459,8 @@ env:
 jobs:
   test:
     name: Build & test
+    # A run with docs-script is the nightly documentation check alone.
+    if: inputs.docs-script == ''
     runs-on: [self-hosted, macOS]
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
@@ -585,10 +607,11 @@ jobs:
     # The legacy env-var gate, the test-target selectors, or a nested package
     # path runs this job.
     if: >-
-      inputs.integration-gate-env != ''
-      || inputs.integration-filter != ''
-      || inputs.integration-skip != ''
-      || inputs.integration-package-path != ''
+      inputs.docs-script == ''
+      && (inputs.integration-gate-env != ''
+          || inputs.integration-filter != ''
+          || inputs.integration-skip != ''
+          || inputs.integration-package-path != '')
     runs-on: ${{ fromJSON(inputs.integration-runs-on) }}
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
@@ -813,11 +836,95 @@ jobs:
         if: always()
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
+  # The documentation check of the caller, for a nightly run. The caller's
+  # script holds the whole check, so a developer runs the same command
+  # locally. It opens no window, so it runs on any runner.
+  docs:
+    name: Documentation
+    if: inputs.docs-script != ''
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: ${{ inputs.job-timeout-minutes }}
+    steps:
+      # A SwiftPM process of an earlier job can stay alive in this workspace
+      # with the lock of its .build folder. End it before this job needs that
+      # lock.
+      - name: End the SwiftPM processes of an earlier job
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
+      - uses: actions/checkout@v7
+
+      - name: Configure DEVELOPER_DIR
+        if: inputs.developer-dir != ''
+        run: echo "DEVELOPER_DIR=${{ inputs.developer-dir }}" >> "$GITHUB_ENV"
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Clean build directory
+        run: rm -rf .build
+
+      # One local copy of each large repository on the runner, as in the unit
+      # job. With no copy, git reads the network, so this step never decides
+      # the result.
+      - name: Keep the local copies of the large repositories
+        if: inputs.dependency-mirrors != ''
+        timeout-minutes: 60
+        continue-on-error: true
+        uses: swissarmyhammer/workflows/.github/actions/swift-dependencies@main
+        with:
+          mirrors: ${{ inputs.dependency-mirrors }}
+
+      # Before each build: `swift package resolve`, in up to two attempts.
+      # The first has its own time limit, so a fetch that stalls ends and
+      # leaves time for the second, which makes every checkout again: an
+      # attempt that was ended or that failed leaves a checkout that SwiftPM
+      # cannot use. The build then fetches nothing.
+      - name: Get the dependencies
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        run: |
+          # One attempt may sit for ever on a fetch that GitHub stopped
+          # answering, so the first attempt has its own limit and leaves time
+          # for a second. An attempt that was ended or that failed leaves a
+          # checkout that SwiftPM takes for whole and the build cannot use (a
+          # submodule cut in the middle), so the second attempt makes every
+          # checkout again. The bare clones are kept after a stall: they hold
+          # what was fetched.
+          resolve() { /usr/bin/timeout "$1" swift package resolve; }
+          limit=$(( ${{ inputs.resolve-timeout-minutes }} * 60 ))
+          first=$(( limit * 6 / 10 ))
+          resolve "$first" && exit 0
+          status=$?
+          if [ "$status" -eq 124 ]; then
+            echo "::warning::the first attempt stalled for $first s; one more attempt, with every checkout made again"
+          else
+            echo "::warning::the first attempt failed (exit $status); one more attempt, from no dependency state"
+            rm -rf .build/repositories
+          fi
+          rm -rf .build/checkouts .build/workspace-state.json
+          resolve "$(( limit - first - 20 ))" && exit 0
+          echo "::error::the dependencies did not resolve in two attempts"
+          rm -rf .build/checkouts .build/workspace-state.json
+          exit 1
+
+      - name: Check the documentation
+        timeout-minutes: ${{ inputs.docs-timeout-minutes }}
+        env:
+          DOCS_SCRIPT: ${{ inputs.docs-script }}
+        run: ./"$DOCS_SCRIPT"
+
+      # A check that reached its time limit, or a run that was cancelled, can
+      # leave its SwiftPM process alive. End what this job left.
+      - name: End the SwiftPM processes of this job
+        if: always()
+        uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
   # One leg per example app. The caller's `Scripts/test-examples.sh` holds
   # the whole gate, so a developer runs the same command locally.
   examples:
     name: Examples (${{ matrix.example }})
-    if: inputs.examples != ''
+    if: inputs.docs-script == '' && inputs.examples != ''
     # An example leg can open windows and send clicks and keys. Several runners
     # can share one Mac, and its one screen and one key window with it, so only
     # one runner of each Mac has the label `screen`. A caller whose examples

@@ -395,6 +395,47 @@ jobs:
 
 A caller that passes none is not affected: the four variables are empty.
 
+## The nightly documentation check
+
+A script that builds the DocC archive of each module takes 10 to 20 minutes, so
+it does not run on each push. But a check that nobody runs lets broken links
+come to `main`. So a package runs it one time each night, with its own workflow
+file beside `ci.yml`:
+
+```yaml
+# .github/workflows/docs.yml in a calling repository
+name: Documentation
+
+on:
+  schedule:
+    - cron: "17 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  docs:
+    uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
+    with:
+      docs-script: Scripts/check-docs.sh
+      docs-timeout-minutes: 45
+```
+
+- `docs-script` runs the docs job, and only that job. The unit job, the
+  integration job and the examples job do not run.
+- The time of `cron` is UTC. Give each package a different minute, and not
+  minute 0, when GitHub starts many scheduled runs late. A scheduled run
+  always checks the default branch.
+- The group of `concurrency` is not the group of `ci.yml`. Thus a push does not
+  cancel the nightly run, and the nightly run does not cancel a push run.
+- The job opens no window, so it does not ask for the label `screen`.
+- Start it by hand with `gh workflow run docs.yml`.
+
+A red nightly run does not show on a commit of a pull request. GitHub sends a
+notification to the person who last changed the `cron` line.
+
 ## Inputs of `swift-ci.yaml`
 
 All inputs are optional. A caller that gives no input builds the package and
@@ -418,7 +459,7 @@ runs `swift test` with no selectors.
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
-| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
+| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job, of the integration job and of the docs job, in minutes. A job that stops then frees the shared runner. |
 | `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step makes up to two attempts. The first has six tenths of this limit, so a fetch that stalls ends and leaves time for the second; the limit is for both together. |
 | `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
 | `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
@@ -426,6 +467,8 @@ runs `swift test` with no selectors.
 | `example-targets` | string | `""` | Names of more executable targets to build one by one. |
 | `docc-target` | string | `""` | Name of a library target to build a DocC catalog for. |
 | `docc-coverage-script` | string | `""` | Script that fails on a DocC coverage gap. |
+| `docs-script` | string | `""` | Path to the script that checks the documentation of the whole package. Setting this runs the docs job, and only that job: see [The nightly documentation check](#the-nightly-documentation-check). |
+| `docs-timeout-minutes` | number | `45` | Time limit of the step that runs `docs-script`, in minutes. |
 | `integration-gate-env` | string | `""` | LEGACY. Name of an environment variable that unlocks a gated suite. |
 | `integration-xctest-glob` | string | `""` | LEGACY. `find(1)` glob that finds the `.xctest` bundle. |
 
