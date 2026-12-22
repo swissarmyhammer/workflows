@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Runs a build or test command of the package in the current folder on a remote build Mac (runner@m3u1.local or
-# m5u1.local), which has the same macOS, Xcode and Swift. Use: <workflows>/bin/sah-build-remote swift test --filter X
+# Runs a build or test command of the package in the current folder on a remote build Mac (runner@m3u1.local,
+# runner@mini-01.local or m5u1.local), which has the same macOS, Xcode and Swift. Use: <workflows>/bin/sah-build-remote swift test --filter X
 # HOME OF THIS FILE (2026-12-21, ^3v3x1qc): bin/ of the workflows repository, in git. Before, it was only a file in
 # /tmp of each Mac, and a reboot or a clean of /tmp removed it. Run it from its checkout, or from a link to it:
 # it finds `sah-build` in its own folder. The remote half (slot, run-logged, window-slot, held, clean,
 # end-folder-runs) is in ~/sah-remote/bin of each remote Mac.
-# It copies the SOURCE of the current folder (not .build, not .git) to m5u1, runs the command there in
-# a remote build slot, shows its output, and ends with its exit status. The build folder stays on m5u1,
+# It copies the SOURCE of the current folder (not .build, not .git) to that Mac, runs the command there in
+# a remote build slot, shows its output, and ends with its exit status. The build folder stays on that Mac,
 # so the next run of the same folder is incremental. It uses NO local build slot and no local disk.
 # LIMITS: only for a command whose result is its output and its exit status. A hosted (window) test or a UI
 # test (xcodebuild, ad hoc signed) runs ONLY with SAH_REMOTE_WINDOW=1, which gives one run at a time the screen.
@@ -22,19 +22,25 @@ sshopts=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o LogL
 # The copy leaves out .git; an EMPTY git repository is made there, so that a test that looks for the git root finds the folder.
 # A file busy.<pid> beside the copy marks a run that waits or runs there; the cleanup never removes a copy with one (newer than 3 hours).
 # LOW DISK on the remote Mac: below 15 GiB free (10 for a folder that exists; was 80), no NEW folder is made there (a folder that exists goes on).
-# Exit 73 = "run this command here, through sah-build" (the file `sah-build` beside this one). The file `source` names the local folder of each copy.
-# TWO remote Macs: m3u1.local (32 processors, 2.3 TiB free) and m5u1.local (30 processors, a small disk).
-# The key of the folder chooses the first one (2 of 3 folders go to m3u1); the other is the fallback when the
-# first has low disk or gives no connection. SAH_REMOTE_HOST=<host> forces one.
+# Exit 73 = "not on this Mac": the message says to run the command here, through sah-build (the file `sah-build` beside
+# this one), or on a different remote Mac (a window run is on m5u1). The file `source` names the local folder of each copy.
+# THREE remote Macs: m3u1.local (32 processors, 4 slots, a large disk), mini-01.local (10 processors, 2 slots) and
+# m5u1.local (30 processors, 3 slots, a small disk). A normal run asks them in this order. SAH_REMOTE_HOST=<host> forces one.
 # m3u1 is used through its account `runner`, which has the screen login there (the pasteboard and each other
 # service of a login session work; the user said "just do runner@m3u1.local"). m5u1 is used as this user.
-# 3 of 4 folders go to m3u1 first (2.2 TiB free), 1 of 4 to m5u1 first; the other Mac is the fallback.
+# NO NORMAL RUN BESIDE A WINDOW RUN ON m5u1 (2026-12-22, TestudoApp ^1mq4cbn). Gatekeeper (CoreServicesUIAgent)
+# checks each new test program and takes the key focus for some milliseconds: menus, the palette and the jump labels
+# of the app under test close, and its UI tests fail (22 times in one UI run). So a normal run does not start on m5u1
+# while a window run works or waits there: with no named host it asks the next Mac; with m5u1 as its named host it
+# ends with status 73. The test is made two times: before the copy, and again when the run has its slot. A normal run
+# that already works when a window run comes goes on. An exclusive run needs no test: it holds each slot, and a window
+# run needs one, so the two never work at the same time.
 # EXCLUSIVE runs go ONLY to m5u1.local (a small Mac that is kept for them: full merge-gate runs and hosted
 # runs, one at a time); m3u1 is never held by one, so the 40 folders that build there never wait behind a
-# 20 minute run (Rules waited 40 minutes, 2026-12-08). A normal run goes to m3u1 first; m5u1 is its fallback
-# when m5u1 is not held.
+# 20 minute run (Rules waited 40 minutes, 2026-12-08). A normal run goes to m3u1 first, then to mini-01; m5u1 is
+# its last choice, when no exclusive run and no window run is there.
 # SAH_REMOTE_WINDOW=1: a HOSTED (window) test run: m5u1 only (its screen is unlocked), ONE such run at a time
-# (a window lock there), in ONE normal slot: the Mac stays open for normal runs. Not with SAH_REMOTE_EXCLUSIVE.
+# (a window lock there), in ONE normal slot. Not with SAH_REMOTE_EXCLUSIVE.
 if [[ -n $SAH_REMOTE_WINDOW && -z $SAH_REMOTE_EXCLUSIVE ]]; then
   # v26 (2026-12-10): a SECOND Mac for hosted runs: runner@mini-01.local (10 processors, the screen login of
   # `runner`; the user: "there is also mini-01.local as runner and that is unlocked"). Until its first hosted
@@ -84,13 +90,23 @@ elif [[ -n $SAH_REMOTE_EXCLUSIVE ]]; then
   [[ -n $SAH_REMOTE_HOST && $SAH_REMOTE_HOST != m5u1.local ]] && print -u2 "sah-build-remote: an exclusive run goes to m5u1.local only; $SAH_REMOTE_HOST is not used"
   hosts=(m5u1.local)
 elif [[ -n $SAH_REMOTE_HOST ]]; then hosts=($SAH_REMOTE_HOST)
-else hosts=(runner@m3u1.local m5u1.local); fi   # 2026-12-09: m5u1 is the FALLBACK of a normal run when m3u1's queue is long (the user: "go a little more in parallel"); an exclusive run still holds m5u1 alone (status 77 sends a normal run back)
+else
+  # 2026-12-09: a normal run has a FALLBACK when m3u1's queue is long (the user: "go a little more in parallel"); an
+  # exclusive run still holds m5u1 alone (status 77 sends a normal run back). 2026-12-22: mini-01 comes before m5u1.
+  hosts=(runner@m3u1.local runner@mini-01.local m5u1.local)
+fi
 # --skip-build on a NEW copy can run no test (no build is there): refuse it with status 71.
 skipbuild=0; (( ${@[(I)--skip-build]} )) && skipbuild=1
 # SAH_REMOTE_EXCLUSIVE=1: the run takes EACH slot of the remote Mac (it waits for them) and runs alone there.
 # Only for a full run whose time limits a loaded Mac breaks; it stops each other remote run on that Mac while it runs.
 slotcmd=slot; skipexcl=0; [[ -n $SAH_REMOTE_EXCLUSIVE ]] && { slotcmd=slot-all; skipexcl=1 }
 [[ -n $SAH_REMOTE_WINDOW && -z $SAH_REMOTE_EXCLUSIVE ]] && slotcmd=window-slot
+# The command line of a run that works or waits in the window line of a Mac (the whole time, from its wait to its end).
+windowrun='^/bin/zsh [^ ]*sah-remote/bin/window-slot '
+# True for a run that must not start beside a window run: a normal run on m5u1, with each spelling of its name.
+yields_to_window() { [[ $slotcmd == slot && ${${1##*@}%%.*} == m5u1 ]] }
+# The second test: `slot` runs these words when it has a slot. Status 79 = "no slot here", as from `slot` itself.
+windowguard="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 79; fi; exec \"\$@\""
 # LOCAL BUSY: when the build queue of this Mac is long too (as many commands wait for sah-build as it has
 # slots), a long remote queue is NOT a reason to come here: the run joins the remote queue. (At 17:57 on
 # 2026-12-08 the long-queue rule sent each run here: 14 waited here while m3u1 was empty.)
@@ -99,17 +115,21 @@ lall=$(/usr/bin/pgrep -f "^/bin/zsh ([^ ]*/)?sah-build( |\$)" | /usr/bin/wc -l |
 lheld=$(/usr/bin/pgrep -f '^/usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build' | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 localbusy=0
 if (( lslots > 0 && lall - lheld >= lslots )); then localbusy=1; fi
-# ONE QUEUE FOR BOTH MACS (2026-12-10; the user: a queued run should move to a free worker). A normal run asks a
+# ONE QUEUE FOR ALL MACS (2026-12-10; the user: a queued run should move to a free worker). A normal run asks a
 # Mac for a slot for at most $slotwait seconds (status 79 = none came free); then it asks the next Mac, and so
-# on round and round, until one gives a slot. So it takes the first free slot of either Mac, and it does not
+# on round and round, until one gives a slot. So it takes the first free slot of any Mac, and it does not
 # stay in the queue of one Mac while the other is idle. An exclusive run has one Mac and waits there.
 queuedat=$(/bin/date +%s)
 slotwait=20; maxwait=""; { (( ${#hosts} > 1 )) || [[ -n $SAH_REMOTE_WINDOW && -z $SAH_REMOTE_EXCLUSIVE ]] } && maxwait="SAH_SLOT_MAXWAIT=$slotwait "
 # A --skip-build run stays with the Mac that has its build.
 [[ $slotcmd == window-slot && $windowforced -eq 0 && $skipbuild -eq 0 ]] && maxwait+="SAH_WINDOW_MAXWAIT=$windowwait "
+refuse_window() {
+  print -u2 "sah-build-remote: REFUSED: a window run works or waits on $host, and new test programs there take the key focus from its UI tests. Use a different Mac: run this command without SAH_REMOTE_HOST, or with SAH_REMOTE_HOST=runner@m3u1.local"
+  exit 73
+}
 round=0; tookover=0; retry=0
 while true; do
-code=75; exclseen=0
+code=75; exclseen=0; windowseen=0
 for host in $hosts; do
   # m5u1 has a small disk. A NORMAL run leaves it alone below 70 GiB free and goes to m3u1 (1.7 TiB), so that
   # the hosted and exclusive runs, which have no other Mac, still have room there (2026-12-10: 85 to 60 GiB in
@@ -123,10 +143,16 @@ for host in $hosts; do
   # below 80 for a new folder; the target is 100 for each kind of run (a normal run must not clean deeper than
   # the runs that m5u1 is kept for).
   cleanto=100
-  /usr/bin/ssh $sshopts $host "f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=15; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && { [ $localbusy = 1 ] || [ -n \"$maxwait\" ]; }; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge 15 ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
+  windowtest=""; yields_to_window $host && windowtest="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 72; fi; "
+  /usr/bin/ssh $sshopts $host "${windowtest}f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=15; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && { [ $localbusy = 1 ] || [ -n \"$maxwait\" ]; }; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge 15 ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
   code=$?
   [[ $code -eq 0 ]] && break
   if [[ $code -eq 78 ]]; then print -u2 "sah-build-remote: the queue of $host is long (as many runs wait as it has slots); this run does not join it"; code=73; continue; fi
+  if [[ $code -eq 72 ]]; then
+    windowseen=1; code=73
+    [[ -n $maxwait ]] && (( round % 6 == 0 )) && print -u2 "sah-build-remote: a window run works or waits on $host; this run asks the next Mac"
+    continue
+  fi
   if [[ $code -eq 77 ]]; then exclseen=1; (( round % 6 == 0 )) && print -u2 "sah-build-remote: $host is held by an EXCLUSIVE run; this run asks the next Mac"; code=73; continue; fi
   # v32 (2026-12-16): AN ORPHANED RUN GIVES WAY. When the local caller of a remote run dies (09:57 today: each
   # session's callers died at once), the remote run goes on, and its busy mark refused the restart. Each caller is
@@ -151,9 +177,10 @@ for host in $hosts; do
   [[ $code -ne 73 ]] && { print -u2 "sah-build-remote: no connection to $host"; code=75 }
 done
 if (( retry )); then retry=0; continue; fi
-# Each Mac said no, and one of them only because an exclusive run holds it: that ends; wait and ask again.
+# Each Mac said no, and one of them only because an exclusive run or a window run is there: that ends; wait and ask again.
 # (2026-12-10: runs got status 73 "run here" while this Mac had no room either.) Status 73 is left for low disk.
-if [[ $code -eq 73 && $exclseen -eq 1 && -n $maxwait ]]; then round=$((round+1)); /bin/sleep $slotwait; continue; fi
+if [[ $code -eq 73 && -n $maxwait ]] && (( exclseen || windowseen )); then round=$((round+1)); /bin/sleep $slotwait; continue; fi
+if (( windowseen )) && [[ $code -eq 73 ]]; then refuse_window; fi
 if [[ $code -eq 73 ]]; then print -u2 "sah-build-remote: run this command here through $localbuild"; exit 73; fi
 [[ $code -eq 0 ]] || exit 75
 # The logs of the sah server in .sah are left out: they are not source, and they grow to gigabytes (4.8 GB in
@@ -190,17 +217,20 @@ remote_end() {
   exit 143
 }
 trap remote_end TERM INT HUP
+guard=""; yields_to_window $host && guard="/bin/zsh -c ${(q)windowguard} _ "
 exec 3<&0
-/usr/bin/ssh $sshopts $host "cd ${(q)dest} && b=\$HOME/sah-remote/$key/busy.\$\$ && : > \$b && trap '/bin/rm -f \$b' EXIT HUP TERM INT; /usr/bin/env SAH_QUEUED_AT=$queuedat $maxwait$fwdvars\$HOME/sah-remote/bin/$slotcmd \$HOME/sah-remote/bin/run-logged ${(j: :)${(q)@}}; c=\$?; /bin/rm -f \$b; exit \$c" <&3 &
+/usr/bin/ssh $sshopts $host "cd ${(q)dest} && b=\$HOME/sah-remote/$key/busy.\$\$ && : > \$b && trap '/bin/rm -f \$b' EXIT HUP TERM INT; /usr/bin/env SAH_QUEUED_AT=$queuedat $maxwait$fwdvars\$HOME/sah-remote/bin/$slotcmd $guard\$HOME/sah-remote/bin/run-logged ${(j: :)${(q)@}}; c=\$?; /bin/rm -f \$b; exit \$c" <&3 &
 sshpid=$!
 wait $sshpid
 rc=$?
 trap - TERM INT HUP; sshpid=""
 if [[ $rc -eq 79 && -n $maxwait ]]; then
   round=$((round+1))
-  (( round % 6 == 1 )) && print -u2 "sah-build-remote: no free slot on $host in $slotwait s; asking the next Mac (round $round)"
+  (( round % 6 == 1 )) && print -u2 "sah-build-remote: no slot for this run on $host; asking the next Mac (round $round)"
   if [[ $slotcmd == window-slot ]]; then pick_window_host; else hosts=(${hosts:#$host} $host); fi
   continue
 fi
+# A named m5u1: a window run came while this run waited for its slot.
+[[ $rc -eq 79 && -n $guard ]] && refuse_window
 exit $rc
 done

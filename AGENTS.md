@@ -106,13 +106,19 @@ SAH_REMOTE_HOST=runner@m3u1.local /usr/bin/timeout 3000 ../workflows/bin/sah-bui
   `window-slot`) and `~/sah-remote/bin/run-logged` of the remote Mac, and ends
   with the status of the command.
 - `SAH_REMOTE_HOST=<host>` names the Mac. With no host, a run takes the first
-  free slot of `runner@m3u1.local` or `m5u1.local`.
+  free slot, in this order: `runner@m3u1.local`, `runner@mini-01.local`,
+  `m5u1.local`.
+- A run without `SAH_REMOTE_WINDOW` does not start on m5u1 while a window run
+  works or waits there: macOS checks each new test program and takes the key
+  focus from the UI tests. With no host, the run takes a different Mac. With
+  `SAH_REMOTE_HOST=m5u1.local`, it stops with exit 73. A run that already works
+  on m5u1 when a window run comes goes on.
 - `SAH_REMOTE_WINDOW=1`: a hosted window or UI test. The run waits in the window
   line of the Mac, so that only one run at a time uses the screen.
 - `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of m5u1 and runs alone.
 - Exit 73: low disk on the remote Mac (below 10 GiB free, or below 15 GiB for a
-  new copy), or a long queue on the named Mac. Exit 76: another remote run of
-  the same folder is at work.
+  new copy), a long queue on the named Mac, or a window run on m5u1. The message
+  gives the cause. Exit 76: another remote run of the same folder is at work.
 - When the work ends, remove the remote copy by its exact path.
 
 ## Tasks and CI
