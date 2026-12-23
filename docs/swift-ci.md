@@ -254,8 +254,8 @@ again. Two things can then hold a runner:
   of llama-cpp-swift) at 230 KB each second, which is 40 minutes for each new
   tree. That is above the low-speed limit, so git does not end it.
 
-The unit job and the integration job of `swift-ci.yaml` therefore do two
-things before they build:
+The unit job, the integration job and the docs job of `swift-ci.yaml` therefore
+do two things before they build:
 
 1. One step, the `swift-dependencies` action, keeps one bare copy of each
    repository in `dependency-mirrors` on the runner, in
