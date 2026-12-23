@@ -159,9 +159,10 @@ other labels, and their legs then skip the check of the UI session:
 `swift test` writes `warning: No matching test cases were run` and exits 0 when
 the selectors match no test. A job that measured nothing must not report green.
 The `swift-test` action reads that warning and fails the step. The two jobs of
-`swift-ci.yaml` that run `swift test`, the unit job and the integration job, use
-the action, so a selector that names a target which was renamed away fails the
-job. The docs job and the examples jobs do not run `swift test`.
+`swift-ci.yaml` that run tests with selectors, the unit job and the integration
+job, use the action, so a selector that names a target which was renamed away
+fails the job. The docs job and the examples jobs run a script of the caller.
+The action does not read a `swift test` in such a script.
 
 ## `swift test` exits 0 when it loses a summary line
 
