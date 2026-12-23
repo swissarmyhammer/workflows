@@ -19,7 +19,7 @@ Each Swift repository obeys this contract:
   only for the legacy callers, until those callers migrate.
 - CI runs the unit job before the integration job. A fast unit failure must
   stop the run before the integration job takes the runner. `swift-ci.yaml`
-  orders its two jobs with `needs:`. A workflow that a repository writes
+  orders these two jobs with `needs:`. A workflow that a repository writes
   itself must set its own `needs:` edge. Without that edge, one integration
   job held the only self-hosted runner for 80 minutes, while the unit job
   stayed in the queue.
@@ -158,9 +158,10 @@ other labels, and their legs then skip the check of the UI session:
 
 `swift test` writes `warning: No matching test cases were run` and exits 0 when
 the selectors match no test. A job that measured nothing must not report green.
-The `swift-test` action reads that warning and fails the step. Both jobs of
-`swift-ci.yaml` use the action, so a selector that names a target which was
-renamed away fails the job.
+The `swift-test` action reads that warning and fails the step. The two jobs of
+`swift-ci.yaml` that run `swift test`, the unit job and the integration job, use
+the action, so a selector that names a target which was renamed away fails the
+job. The docs job and the examples jobs do not run `swift test`.
 
 ## `swift test` exits 0 when it loses a summary line
 
