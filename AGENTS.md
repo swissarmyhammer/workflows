@@ -88,13 +88,13 @@ The user's decision, given many times: no redundant security.
 ## Remote runs
 
 `bin/sah-build-remote` runs a build or test command of the package in the
-current folder on a remote build Mac. `bin/sah-build` runs it on this Mac, in one
-of a few local build slots: a run takes the first slot that becomes free, in the
+current folder on the remote build Mac, m5u1. `bin/sah-build` runs it on this
+Mac, in one of a few local build slots: a run takes the first slot that becomes free, in the
 order of arrival. Both are in git here. Never run a copy in `/tmp`: a
 reboot or a clean of `/tmp` removes it.
 
 ```
-SAH_BUILD_TIMEOUT=3000 SAH_REMOTE_HOST=runner@m3u1.local ../workflows/bin/sah-build-remote swift test --build-system native
+SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-system native
 ```
 
 - Give the path of the file in your checkout of this repository. From a
@@ -105,14 +105,14 @@ SAH_BUILD_TIMEOUT=3000 SAH_REMOTE_HOST=runner@m3u1.local ../workflows/bin/sah-bu
 - It runs the command through `~/sah-remote/bin/slot` (or `slot-all`,
   `window-slot`) and `~/sah-remote/bin/run-logged` of the remote Mac, and ends
   with the status of the command.
-- `SAH_REMOTE_HOST=<host>` names the Mac. With no host, a run takes the first
-  free slot, in this order: `runner@m3u1.local`, `runner@mini-01.local`,
-  `m5u1.local`.
+- m3u1 and mini-01 are the CI runners: no run of ours uses them. A run goes to
+  `m5u1.local`. `SAH_REMOTE_HOST` with a name of a CI runner stops with exit 73.
 - A run without `SAH_REMOTE_WINDOW` does not start on m5u1 while a window run
   works or waits there: macOS checks each new test program and takes the key
-  focus from the UI tests. With no host, the run takes a different Mac. With
-  `SAH_REMOTE_HOST=m5u1.local`, it stops with exit 73. A run that already works
-  on m5u1 when a window run comes goes on.
+  focus from the UI tests. It stops with exit 73: use `bin/sah-build` then. A run
+  that already works on m5u1 when a window run comes goes on.
+- When the SSH connection fails before the command starts, the script tries the
+  connection again, four times in all. It never starts the command a second time.
 - `SAH_BUILD_TIMEOUT=<seconds>`, for both scripts: a time limit that starts when
   the run gets its slot. Use it for the limit of a run. A `timeout` around the
   script also counts the wait in the line, so it can end a run that has just
@@ -123,8 +123,9 @@ SAH_BUILD_TIMEOUT=3000 SAH_REMOTE_HOST=runner@m3u1.local ../workflows/bin/sah-bu
   line of the Mac, so that only one run at a time uses the screen.
 - `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of m5u1 and runs alone.
 - Exit 73: low disk on the remote Mac (below 10 GiB free, or below 15 GiB for a
-  new copy), a long queue on the named Mac, or a window run on m5u1. The message
-  gives the cause. Exit 76: another remote run of the same folder is at work.
+  new copy), a long queue on m5u1, a window run there, or a CI runner as the named
+  Mac. The message gives the cause. Exit 76: another remote run of the same
+  folder is at work.
 - When the work ends, remove the remote copy by its exact path.
 
 ## Tasks and CI
