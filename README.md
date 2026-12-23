@@ -5,7 +5,8 @@ Reusable GitHub Actions workflows for the swissarmyhammer repositories.
 This repository holds the shared CI in one place, so each calling repository
 carries one short workflow file. `swift-ci.yaml` builds and tests a Swift
 package under the org test contract: unit tests run at the root, integration
-tests run as a separate, named target, and the unit job runs first.
+tests run as a separate, named target, and the unit job runs first. The shared
+Swift CI runs only for `main`, and a new run replaces the older one.
 
 ```yaml
 # .github/workflows/ci.yml in a calling repository
@@ -14,8 +15,11 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: true
 
 jobs:
   ci:

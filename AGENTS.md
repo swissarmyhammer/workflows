@@ -130,6 +130,12 @@ SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-syst
 
 ## Tasks and CI
 
+- CI runs only on `main`, in each of our repositories. It is the check at the
+  end: it checks when we think that we are all done.
+- A push of work in progress has `[skip ci]` in the message of its head commit
+  (the last commit of the push). Such a push starts no run.
+- A new run replaces the older run of the same repository. Do not start a run
+  by hand for a different branch: it cancels the run of `main` and does no work.
 - Work on the task cards at all times. Every open card has someone on it.
 - CI work (reading a red run, fixing it, watching a run) is one more task in
   parallel. It is never a reason to hold a card.

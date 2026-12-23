@@ -1,5 +1,10 @@
 name: Swift CI
 
+# CI runs only for `main`. Each job has the condition
+# `github.ref == 'refs/heads/main'`, so a run of a different ref (a branch, a
+# tag or a pull request) skips all jobs and takes no runner, for each caller.
+# The caller sets the `concurrency` group: a new run replaces the older one.
+
 on:
   workflow_call:
     inputs:
@@ -104,10 +109,9 @@ on:
           Name of an env var to set to 1 to unlock a gated, opt-in
           integration suite that depends on real external resources (models,
           network, GPU). Leave empty to skip the integration job entirely.
-          Runs on every trigger (push, pull_request, workflow_dispatch) once
-          set, same as the unit test job. Cannot be combined with
-          integration-filter, integration-skip or integration-package-path;
-          the job stops if both are given.
+          Once set, it runs on each run for main, same as the unit test job.
+          Cannot be combined with integration-filter, integration-skip or
+          integration-package-path; the job stops if both are given.
         required: false
         type: string
         default: ""
@@ -460,7 +464,7 @@ jobs:
   test:
     name: Build & test
     # A run with docs-script is the nightly documentation check alone.
-    if: inputs.docs-script == ''
+    if: github.ref == 'refs/heads/main' && inputs.docs-script == ''
     runs-on: [self-hosted, macOS]
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
@@ -607,7 +611,8 @@ jobs:
     # The legacy env-var gate, the test-target selectors, or a nested package
     # path runs this job.
     if: >-
-      inputs.docs-script == ''
+      github.ref == 'refs/heads/main'
+      && inputs.docs-script == ''
       && (inputs.integration-gate-env != ''
           || inputs.integration-filter != ''
           || inputs.integration-skip != ''
@@ -841,7 +846,7 @@ jobs:
   # locally. It opens no window, so it runs on any runner.
   docs:
     name: Documentation
-    if: inputs.docs-script != ''
+    if: github.ref == 'refs/heads/main' && inputs.docs-script != ''
     runs-on: [self-hosted, macOS]
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
@@ -924,7 +929,7 @@ jobs:
   # the whole gate, so a developer runs the same command locally.
   examples:
     name: Examples (${{ matrix.example }})
-    if: inputs.docs-script == '' && inputs.examples != ''
+    if: github.ref == 'refs/heads/main' && inputs.docs-script == '' && inputs.examples != ''
     # An example leg can open windows and send clicks and keys. Several runners
     # can share one Mac, and its one screen and one key window with it, so only
     # one runner of each Mac has the label `screen`. A caller whose examples

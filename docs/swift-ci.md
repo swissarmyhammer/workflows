@@ -24,6 +24,23 @@ Each Swift repository obeys this contract:
   job held the only self-hosted runner for 80 minutes, while the unit job
   stayed in the queue.
 
+## CI runs only on `main`
+
+CI is the check at the end: it checks when we think that we are all done.
+
+- The shared CI runs only for `main`. Each job of `swift-ci.yaml` has the
+  condition `github.ref == 'refs/heads/main'`. A run of a branch, a tag or a
+  pull request skips all jobs and takes no runner.
+- A calling workflow has the triggers `push` to `main` and `workflow_dispatch`.
+  It has no `pull_request` trigger.
+- A new run replaces the older run of the same repository. The calling workflow
+  has one fixed `concurrency` group and `cancel-in-progress: true`. The name of
+  the group is `ci-refs/heads/main` in each repository.
+- A push of work in progress has `[skip ci]` in the message of its head commit
+  (the last commit of the push). Such a push starts no run and cancels no run.
+- Start a run by hand only for `main`: `gh workflow run ci.yml --ref main`. A
+  run for a different branch cancels the run of `main` and then does no work.
+
 ## The two accepted shapes
 
 A repository obeys the contract in one of two shapes.
@@ -50,8 +67,11 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: true
 
 jobs:
   ci:
@@ -414,8 +434,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: false
+  group: docs
+  cancel-in-progress: true
 
 jobs:
   docs:
@@ -429,13 +449,15 @@ jobs:
   integration job and the examples job do not run.
 - The time of `cron` is UTC. Give each package a different minute, and not
   minute 0, when GitHub starts many scheduled runs late. A scheduled run
-  always checks the default branch.
+  always checks the default branch. The job runs only for `main`.
 - The group of `concurrency` is not the group of `ci.yml`. Thus a push does not
   cancel the nightly run, and the nightly run does not cancel a push run.
+- A new documentation run replaces the older one. The check publishes nothing, so
+  a cancelled run leaves nothing half done.
 - The job opens no window, so it does not ask for the label `screen`.
 - Start it by hand with `gh workflow run docs.yml`.
 
-A red nightly run does not show on a commit of a pull request. GitHub sends a
+A red nightly run does not make a run of `ci.yml` red. GitHub sends a
 notification to the person who last changed the `cron` line.
 
 ## Inputs of `swift-ci.yaml`
