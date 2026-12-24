@@ -168,7 +168,8 @@ runs:
         # `swift test` answers 0 when the selectors match no test at all: it
         # prints this warning on standard error and exits clean. A job that
         # measured nothing must fail, so the warning becomes a failure here.
-        if grep -q 'No matching test cases were run' "$log"; then
+        # The name of a test can hold the same text, so only the start of a line counts.
+        if grep -qE '^(warning: |error: )?No matching test cases were run' "$log"; then
           echo "::error::swift test $* matched no test case: this run measured nothing"
           exit 1
         fi
