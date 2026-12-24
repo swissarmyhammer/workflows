@@ -988,25 +988,13 @@ jobs:
           xcodebuild -version
 
       # XCUIApplication activates the app only in the console session with the
-      # screen unlocked. This stops the leg at once when either is not so. A leg
-      # that does not ask for `screen` opens no window, so it skips the check.
+      # screen unlocked. This stops the leg at once when either is not so. Only
+      # the console session of the runner user counts, not another GUI session
+      # of the Mac. A leg that does not ask for `screen` opens no window, so it
+      # skips the check.
       - name: Check the UI session of the runner
         if: contains(fromJSON(inputs.examples-runs-on), 'screen')
-        run: |
-          console_user=$(stat -f %Su /dev/console)
-          echo "Runner user: $(whoami). Console user: ${console_user}."
-          if [ "${console_user}" != "$(whoami)" ]; then
-            echo "error: the console belongs to ${console_user}, not to $(whoami). Switch the console of the runner to $(whoami)." >&2
-            exit 1
-          fi
-          # `grep -q` reads a text, not a pipe: it ends at the first match, and
-          # under pipefail a writer that it stops would decide the result.
-          console_users=$(ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers xml1 -o - - 2>/dev/null || true)
-          if grep -A1 CGSSessionScreenIsLocked <<< "${console_users}" | grep '<true/>' > /dev/null; then
-            pmset -g || true
-            echo "error: the screen of the runner is locked, so the UI tests cannot activate the app. Turn off the screen lock and the display sleep of $(whoami)." >&2
-            exit 1
-          fi
+        uses: swissarmyhammer/workflows/.github/actions/ui-session-check@main
 
       # The four secrets are for the code signing that the caller's script
       # does. They are empty for a caller that passes none.

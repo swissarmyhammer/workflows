@@ -174,6 +174,16 @@ other labels, and their legs then skip the check of the UI session:
       examples-runs-on: '["self-hosted","macOS"]'
 ```
 
+The check of the UI session is `.github/actions/ui-session-check/`. It fails
+unless the runner user owns the console and the screen of its console session
+is not locked. It reads only the entry of `IOConsoleUsers` that belongs to the
+runner user and is on the console, not another GUI session of the Mac (fast
+user switching, Screen Sharing or Remote Desktop). To run its tests:
+
+```sh
+python3 -I tests/ui-session-check/test_check_ui_session.py
+```
+
 ## `swift test` exits 0 when it matches nothing
 
 `swift test` writes `warning: No matching test cases were run` and exits 0 when

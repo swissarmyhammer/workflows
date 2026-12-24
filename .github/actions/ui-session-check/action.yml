@@ -1,0 +1,17 @@
+name: UI session check
+description: >
+  Fails the job at once unless the runner user owns the console and the screen
+  of its console session is not locked. XCUIApplication activates the app only
+  in the console session with the screen unlocked, so a UI test would fail
+  later and look like a bug of the code. This step names the cause instead.
+
+  The check reads only the entry of `IOConsoleUsers` that is on the console
+  and belongs to the runner user, not the other GUI sessions of the Mac (fast
+  user switching, Screen Sharing or Remote Desktop). It changes no setting.
+
+runs:
+  using: composite
+  steps:
+    - name: Check the UI session of the runner
+      shell: bash
+      run: bash "${{ github.action_path }}/check_ui_session.sh"
