@@ -1,0 +1,47 @@
+name: fseventsd check
+description: >
+  Fails the job at once when fseventsd on this Mac has grown past a bound.
+  Use it as an early step of each macOS job on a self-hosted runner.
+
+  On a runner that has been up for days, fseventsd can grow to hundreds of GB
+  (m3u1, 2026-12-24: 210 GB RSS and 172% CPU after 8 days 22 h of uptime).
+  Such an fseventsd delivers FSEvents late or not at all, so a test that waits
+  for a real FSEvents event only times out after minutes, and the red run
+  looks like a bug of the code. This step names the cause instead.
+
+  A fresh fseventsd fixes it, which needs a restart of the Mac (fseventsd is
+  a system daemon). The step never ends or changes a process.
+
+inputs:
+  max-rss-gb:
+    description: >
+      The largest resident size of fseventsd, in GB (1 GB = 1 048 576 KB of
+      `ps -o rss=`), that the step lets pass. A fresh fseventsd uses about
+      10-50 MB.
+    required: false
+    default: "8"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the resident size of fseventsd
+      shell: bash
+      env:
+        MAX_RSS_GB: ${{ inputs.max-rss-gb }}
+      run: |
+        set -uo pipefail
+        pid="$(pgrep -x fseventsd | head -n 1 || true)"
+        if [ -z "$pid" ]; then
+          echo "fseventsd: no process found; nothing to check."
+          exit 0
+        fi
+        rss_kb="$(ps -o rss= -p "$pid" | tr -d ' ')"
+        cpu="$(ps -o %cpu= -p "$pid" | tr -d ' ')"
+        age="$(ps -o etime= -p "$pid" | tr -d ' ')"
+        max_kb=$(( MAX_RSS_GB * 1048576 ))
+        rss_mb=$(( rss_kb / 1024 ))
+        if [ "$rss_kb" -gt "$max_kb" ]; then
+          echo "::error title=fseventsd is too large on $(hostname -s)::fseventsd (pid $pid, up $age) uses ${rss_mb} MB RSS and ${cpu}% CPU, over the bound of ${MAX_RSS_GB} GB. FSEvents is then late or silent and FSEvents tests time out. Restart this Mac to get a fresh fseventsd, then run the job again."
+          exit 1
+        fi
+        echo "fseventsd (pid $pid, up $age) uses ${rss_mb} MB RSS and ${cpu}% CPU; the bound is ${MAX_RSS_GB} GB."

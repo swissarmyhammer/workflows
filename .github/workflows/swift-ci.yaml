@@ -474,6 +474,13 @@ jobs:
       - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
+      # An fseventsd that grew for days delivers FSEvents late or not at all,
+      # so an FSEvents test would time out after minutes. Fail at once and
+      # name the cause.
+      - name: Check fseventsd
+        if: runner.os == 'macOS'
+        uses: swissarmyhammer/workflows/.github/actions/fseventsd-check@main
+
       - uses: actions/checkout@v7
 
       - name: Configure DEVELOPER_DIR
@@ -625,6 +632,13 @@ jobs:
       # its .build folder. End it before this job needs that lock.
       - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
+      # An fseventsd that grew for days delivers FSEvents late or not at all,
+      # so an FSEvents test would time out after minutes. Fail at once and
+      # name the cause.
+      - name: Check fseventsd
+        if: runner.os == 'macOS'
+        uses: swissarmyhammer/workflows/.github/actions/fseventsd-check@main
 
       - uses: actions/checkout@v7
 
@@ -856,6 +870,13 @@ jobs:
       - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
 
+      # An fseventsd that grew for days delivers FSEvents late or not at all,
+      # so an FSEvents test would time out after minutes. Fail at once and
+      # name the cause.
+      - name: Check fseventsd
+        if: runner.os == 'macOS'
+        uses: swissarmyhammer/workflows/.github/actions/fseventsd-check@main
+
       - uses: actions/checkout@v7
 
       - name: Configure DEVELOPER_DIR
@@ -946,6 +967,13 @@ jobs:
       # its .build folder. End it before this job needs that lock.
       - name: End the SwiftPM processes of an earlier job
         uses: swissarmyhammer/workflows/.github/actions/swift-sweep@main
+
+      # An fseventsd that grew for days delivers FSEvents late or not at all,
+      # so an FSEvents test would time out after minutes. Fail at once and
+      # name the cause.
+      - name: Check fseventsd
+        if: runner.os == 'macOS'
+        uses: swissarmyhammer/workflows/.github/actions/fseventsd-check@main
 
       - uses: actions/checkout@v7
 
