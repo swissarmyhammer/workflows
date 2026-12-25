@@ -184,6 +184,44 @@ user switching, Screen Sharing or Remote Desktop). To run its tests:
 python3 -I tests/ui-session-check/test_check_ui_session.py
 ```
 
+## Integration tests in shards
+
+Tests that hold a model on the GPU run one at a time in one process, and a long
+suite list then takes a long time. `integration-shards` splits the list into
+test processes that run at the same time, in the one integration job:
+
+```yaml
+    with:
+      integration-package-path: IntegrationTests
+      integration-no-parallel: true
+      integration-shards: |
+        LeakIntegrationTests VisionIntegrationTests
+        DecideIntegrationTests SamplerIntegrationTests
+```
+
+- Each line is one shard, with selectors in the form of `integration-filter`.
+  One more shard runs each test that no line selects. The example thus runs
+  three processes, and a new suite always runs.
+- Write the value with `|`. The form `>` makes one line of it, and so one shard.
+- A selector is a regular expression that can match a part of a name. A test
+  that two lines select runs two times.
+- The job builds the tests one time. Each line of the log starts with
+  `[shard <number>]`, and each shard prints its time at its end. Use the times to
+  move suites between the lines.
+- The job waits for every shard, and fails when one of them fails or when a line
+  selects no test.
+- The shards share the GPU, the files and the memory of the runner. Set
+  `integration-runs-on` when the models of all shards do not fit on each runner.
+- `integration-skip`, `integration-no-parallel` and
+  `integration-max-parallel-width` apply to each shard. `integration-filter` and
+  `integration-gate-env` cannot be combined with shards.
+
+The tests of the shards:
+
+```sh
+python3 -I tests/swift-test-summaries/test_shards.py
+```
+
 ## `swift test` exits 0 when it matches nothing
 
 `swift test` writes `warning: No matching test cases were run` and exits 0 when
@@ -488,6 +526,7 @@ runs `swift test` with no selectors.
 | `integration-filter` | string | `""` | `--filter` selectors for the integration job. Setting this runs the job. |
 | `integration-skip` | string | `""` | `--skip` selectors for the integration job. Setting this runs the job. |
 | `integration-no-parallel` | boolean | `false` | Give `--no-parallel` to the integration job. |
+| `integration-shards` | string | `""` | One shard for each line of selectors, and one for the other tests. The shards run at the same time. See "Integration tests in shards". |
 | `integration-max-parallel-width` | string | `""` | The same bound as `test-max-parallel-width`, for the integration job. |
 | `integration-package-path` | string | `""` | Path to a nested integration package. Setting this runs the integration job. |
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
@@ -571,6 +610,7 @@ calling `swift-ci.yaml`.
 | `filter` | `""` | `--filter` selectors, separated by spaces or newlines. |
 | `skip` | `""` | `--skip` selectors, separated by spaces or newlines. |
 | `no-parallel` | `"false"` | Set to `true` to give `--no-parallel`. |
+| `shards` | `""` | One `swift test` process for each line of selectors, and one for the other tests, all at the same time. Cannot be combined with `filter`. |
 | `max-parallel-width` | `""` | The largest number of test cases that Swift Testing runs at one time, a whole number above 0. The step exports it as `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`. Leave empty to set nothing. |
 | `package-path` | `""` | Path given as `--package-path`. Leave empty to test the package in the working directory. |
 | `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process whose working directory is inside `$GITHUB_WORKSPACE` into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills those processes. |

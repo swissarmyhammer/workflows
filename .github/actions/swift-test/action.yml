@@ -46,6 +46,19 @@ inputs:
       case at a time and does not use this value. Leave empty to set nothing.
     required: false
     default: ""
+  shards:
+    description: >
+      Splits the tests into shards: `swift test` processes that run at the
+      same time. Each line that is not empty is one shard, and holds selectors
+      in the same form as `filter`. One more shard runs each test that no line
+      selects, so a new suite always runs. The step builds the tests one time,
+      waits for every shard, and fails when one shard fails or when a line
+      selects no test. A test that two lines select runs two times. Each shard
+      has its own memory, and all shards share the GPU and the files. `skip`,
+      `no-parallel` and `max-parallel-width` apply to each shard. Cannot be
+      combined with `filter`. Leave empty to run one process.
+    required: false
+    default: ""
   package-path:
     description: >
       Path to the package to test, passed to `swift test` as
@@ -73,12 +86,22 @@ runs:
       env:
         SWIFT_TEST_FILTER: ${{ inputs.filter }}
         SWIFT_TEST_SKIP: ${{ inputs.skip }}
+        SWIFT_TEST_SHARDS: ${{ inputs.shards }}
         SWIFT_TEST_NO_PARALLEL: ${{ inputs.no-parallel }}
         SWIFT_TEST_MAX_PARALLEL_WIDTH: ${{ inputs.max-parallel-width }}
         SWIFT_TEST_PACKAGE_PATH: ${{ inputs.package-path }}
         SWIFT_TEST_SAMPLE_AFTER_MINUTES: ${{ inputs.sample-after-minutes }}
       run: |
         set -euo pipefail
+
+        # `swift test` runs the tests that ANY `--filter` selects, so a filter
+        # beside the filters of a shard would add tests to it.
+        shards="${SWIFT_TEST_SHARDS:-}"
+        if [ -z "${shards//[[:space:]]/}" ]; then shards=""; fi
+        if [ -n "$shards" ] && [ -n "${SWIFT_TEST_FILTER//[[:space:]]/}" ]; then
+          echo "::error::shards cannot be combined with filter: give the selectors in the lines of shards"
+          exit 1
+        fi
 
         # Build the option list. `set -f` stops the shell from expanding a
         # selector such as `*Tests` against the files in the directory, and
@@ -109,14 +132,14 @@ runs:
         # `${args[@]+...}` keeps bash 3.2, which is the bash on a macOS
         # runner, from calling an empty array unbound under `set -u`.
         set -- ${args[@]+"${args[@]}"}
-        echo "::group::swift test $*"
+        if [ -z "$shards" ]; then echo "::group::swift test $*"; fi
 
         # The count of test runs to expect: one run of each test library for
         # each test target. Read it before the run, from the manifest only
         # (`--ignore-lock`: no wait for the lock of the build folder). A run
         # with selectors runs only some of the targets, so it has no count.
         expected_runs=""
-        if [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
+        if [ -z "$shards" ] && [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
           package_args=()
           if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
             package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
@@ -127,7 +150,8 @@ runs:
 
         log="$(mktemp)"
         sampler=""
-        trap 'rm -f "$log"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
+        shard_logs="$(mktemp -d)"
+        trap 'rm -f "$log"; rm -rf "$shard_logs"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
 
         # With sample-after-minutes set, a run still going at that point is
         # hung: record the stacks of its test processes, print their call
@@ -158,6 +182,69 @@ runs:
             for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done
           ) &
           sampler=$!
+        fi
+
+        # Runs one shard: its number, `named` or `rest`, and its options.
+        # `--ignore-lock`: SwiftPM keeps the lock of the build folder for the
+        # whole run, so the shards would run one after the other without it.
+        # The build is done, thus no shard writes into the build folder.
+        run_shard() {
+          local number="$1" kind="$2" status=0 start="$SECONDS"
+          local shard_log="$shard_logs/$number.log"
+          shift 2
+          echo "[shard $number] swift test $*"
+          swift test --skip-build --ignore-lock "$@" 2>&1 | tee "$shard_log" |
+            LC_ALL=C awk -v prefix="[shard $number] " '{ print prefix $0; fflush() }' || status=$?
+          # The message of `--ignore-lock` has no line end, so the warning can
+          # follow it on the same line.
+          if grep -qE '^(.*`--ignore-lock` has been passed)?(warning: |error: )?No matching test cases were run' "$shard_log"; then
+            if [ "$kind" = "rest" ]; then
+              echo "[shard $number] the lines of shards select every test: nothing is left for this shard"
+            else
+              echo "::error::shard $number (swift test $*) matched no test case: this shard measured nothing"
+              status=1
+            fi
+          fi
+          python3 -I "$GITHUB_ACTION_PATH/check_swift_test_summaries.py" "$shard_log" || status=1
+          echo "[shard $number] ended with status $status after $((SECONDS - start)) s"
+          return "$status"
+        }
+
+        if [ -n "$shards" ]; then
+          package_args=()
+          if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
+            package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
+          fi
+          swift build ${package_args[@]+"${package_args[@]}"} --build-tests
+
+          # One shard for each line, then the shard of the tests no line selects.
+          pids=()
+          rest_args=()
+          set -f
+          while IFS= read -r line; do
+            shard_args=()
+            for pattern in $line; do
+              shard_args+=(--filter "$pattern")
+              rest_args+=(--skip "$pattern")
+            done
+            if [ "${#shard_args[@]}" -eq 0 ]; then continue; fi
+            run_shard "$((${#pids[@]} + 1))" named "$@" "${shard_args[@]}" &
+            pids+=("$!")
+          done <<< "$shards"
+          set +f
+          run_shard "$((${#pids[@]} + 1))" rest "$@" "${rest_args[@]}" &
+          pids+=("$!")
+
+          # Wait for every shard, so one failure does not hide another.
+          failed=""
+          for index in "${!pids[@]}"; do
+            wait "${pids[$index]}" || failed="$failed $((index + 1))"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::these shards of ${#pids[@]} failed:$failed"
+            exit 1
+          fi
+          exit 0
         fi
 
         # `pipefail` above is what carries a failure of `swift test` through

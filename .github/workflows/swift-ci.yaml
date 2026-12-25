@@ -178,6 +178,22 @@ on:
         required: false
         type: boolean
         default: false
+      integration-shards:
+        description: >
+          Splits the integration tests into shards: test processes that run at
+          the same time in the one integration job. Each line that is not
+          empty is one shard, with selectors in the same form as test-filter;
+          one more shard runs each test that no line selects, so a new suite
+          always runs. The job fails when one shard fails, or when a line
+          selects no test. Write the value as a YAML block with `|`, which
+          keeps the lines. integration-skip and integration-no-parallel apply
+          to each shard. The shards share the GPU, the files and the memory of
+          the runner. Setting this does not run the integration job by itself.
+          Cannot be combined with integration-filter or integration-gate-env.
+          Leave empty to run one process.
+        required: false
+        type: string
+        default: ""
       integration-max-parallel-width:
         description: >
           The largest number of test cases that Swift Testing runs at one
@@ -654,6 +670,13 @@ jobs:
           echo "::error::integration-gate-env cannot be combined with integration-filter, integration-skip or integration-package-path. Use the selectors or the package path alone."
           exit 1
 
+      # The legacy gate runs one bundle with xctest, so it has no shards.
+      - name: Reject shards with the legacy gate
+        if: inputs.integration-gate-env != '' && inputs.integration-shards != ''
+        run: |
+          echo "::error::integration-shards cannot be combined with integration-gate-env. Use integration-package-path or integration-skip."
+          exit 1
+
       - name: Configure DEVELOPER_DIR
         if: inputs.developer-dir != ''
         run: echo "DEVELOPER_DIR=${{ inputs.developer-dir }}" >> "$GITHUB_ENV"
@@ -795,6 +818,7 @@ jobs:
           package-path: ${{ inputs.integration-package-path }}
           filter: ${{ inputs.integration-filter }}
           skip: ${{ inputs.integration-skip }}
+          shards: ${{ inputs.integration-shards }}
           no-parallel: ${{ inputs.integration-no-parallel }}
           max-parallel-width: ${{ inputs.integration-max-parallel-width }}
           sample-after-minutes: ${{ inputs.integration-sample-after-minutes }}
