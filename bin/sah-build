@@ -37,6 +37,9 @@ done
 # free. Now each run has a ticket <locks>.wait.<time>.<pid>, and looks at all slots each 2 seconds. It takes a slot
 # only when fewer older runs wait than slots are free. The ticket goes away when the run gets its slot; the ticket of
 # a run that was ended is removed by the next run that looks.
+# TWO SLOTS (2026-12-26). One Swift build starts one compiler for each processor, and more than one group of them. Four
+# builds at a time gave a load of 162 on 18 processors: tests with a time limit of 60 or 120 seconds failed with no
+# fault, and ran again.
 locks=${SAH_BUILD_LOCKS:-/tmp/swissarmyhammer-build}   # a test gives its own
 zmodload zsh/datetime
 now=${EPOCHREALTIME/./}; now=${now[1,16]}
@@ -51,9 +54,9 @@ while true; do
     if [[ $(/bin/ps -o command= -p $p 2>/dev/null) == *sah-build* ]]; then older=$((older+1)); else /bin/rm -f $f 2>/dev/null; fi
   done
   # The words of this probe differ from the words of a holder (`-s -t 0`), which sah-build-remote counts.
-  free=0; for i in 1 2 3 4; do /usr/bin/lockf -t 0 -s $locks.$i /usr/bin/true 2>/dev/null && free=$((free+1)); done
+  free=0; for i in 1 2; do /usr/bin/lockf -t 0 -s $locks.$i /usr/bin/true 2>/dev/null && free=$((free+1)); done
   if (( older >= free )); then /bin/sleep 2; continue; fi
-  for i in 1 2 3 4; do
+  for i in 1 2; do
     /usr/bin/lockf -s -t 0 $locks.$i /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket \
       /bin/sh $limiter sah-build ${now[1,10]} $limit "$@"
     code=$?
