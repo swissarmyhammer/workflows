@@ -229,7 +229,7 @@ the selectors match no test. A job that measured nothing must not report green.
 The `swift-test` action reads that warning and fails the step. The two jobs of
 `swift-ci.yaml` that run tests with selectors, the unit job and the integration
 job, use the action, so a selector that names a target which was renamed away
-fails the job. The docs job and the examples jobs run a script of the caller.
+fails the job. The examples jobs run a script of the caller.
 The action does not read a `swift test` in such a script.
 
 ## `swift test` exits 0 when it loses a summary line
@@ -324,7 +324,7 @@ again. Two things can then hold a runner:
   of llama-cpp-swift) at 230 KB each second, which is 40 minutes for each new
   tree. That is above the low-speed limit, so git does not end it.
 
-The unit job, the integration job and the docs job of `swift-ci.yaml` therefore
+The unit job and the integration job of `swift-ci.yaml` therefore
 do two things before they build:
 
 1. One step, the `swift-dependencies` action, keeps one bare copy of each
@@ -465,49 +465,6 @@ jobs:
 
 A caller that passes none is not affected: the four variables are empty.
 
-## The nightly documentation check
-
-A script that builds the DocC archive of each module takes 10 to 20 minutes, so
-it does not run on each push. But a check that nobody runs lets broken links
-come to `main`. So a package runs it one time each night, with its own workflow
-file beside `ci.yml`:
-
-```yaml
-# .github/workflows/docs.yml in a calling repository
-name: Documentation
-
-on:
-  schedule:
-    - cron: "17 8 * * *"
-  workflow_dispatch:
-
-concurrency:
-  group: docs
-  cancel-in-progress: true
-
-jobs:
-  docs:
-    uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
-    with:
-      docs-script: Scripts/check-docs.sh
-      docs-timeout-minutes: 45
-```
-
-- `docs-script` runs the docs job, and only that job. The unit job, the
-  integration job and the examples job do not run.
-- The time of `cron` is UTC. Give each package a different minute, and not
-  minute 0, when GitHub starts many scheduled runs late. A scheduled run
-  always checks the default branch. The job runs only for `main`.
-- The group of `concurrency` is not the group of `ci.yml`. Thus a push does not
-  cancel the nightly run, and the nightly run does not cancel a push run.
-- A new documentation run replaces the older one. The check publishes nothing, so
-  a cancelled run leaves nothing half done.
-- The job opens no window, so it does not ask for the label `screen`.
-- Start it by hand with `gh workflow run docs.yml`.
-
-A red nightly run does not make a run of `ci.yml` red. GitHub sends a
-notification to the person who last changed the `cron` line.
-
 ## Inputs of `swift-ci.yaml`
 
 All inputs are optional. A caller that gives no input builds the package and
@@ -532,16 +489,12 @@ runs `swift test` with no selectors.
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
-| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job, of the integration job and of the docs job, in minutes. A job that stops then frees the shared runner. |
+| `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
 | `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step makes up to two attempts. The first has six tenths of this limit, so a fetch that stalls ends and leaves time for the second; the limit is for both together. |
 | `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
 | `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
 | `integration-artifacts-path` | string | `""` | Path that the integration job uploads as an artifact after the tests. Setting this keeps the forensic files of a failed run. |
 | `example-targets` | string | `""` | Names of more executable targets to build one by one. |
-| `docc-target` | string | `""` | Name of a library target to build a DocC catalog for. |
-| `docc-coverage-script` | string | `""` | Script that fails on a DocC coverage gap. |
-| `docs-script` | string | `""` | Path to the script that checks the documentation of the whole package. Setting this runs the docs job, and only that job: see [The nightly documentation check](#the-nightly-documentation-check). |
-| `docs-timeout-minutes` | number | `45` | Time limit of the step that runs `docs-script`, in minutes. |
 | `integration-gate-env` | string | `""` | LEGACY. Name of an environment variable that unlocks a gated suite. |
 | `integration-xctest-glob` | string | `""` | LEGACY. `find(1)` glob that finds the `.xctest` bundle. |
 

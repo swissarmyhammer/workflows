@@ -142,6 +142,20 @@ SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-syst
 - The inputs of the shared CI and the test contract are in
   [docs/swift-ci.md](docs/swift-ci.md).
 
+## Documentation is for agents
+
+The user's decision: coding agents use these packages, not people.
+
+- The guide of a package is its root `AGENTS.md`, and `CLAUDE.md` imports it with
+  `@AGENTS.md`. It holds a full host that compiles, the API for each task, the usual
+  mistakes, the rules of a change and the tests. `AGENTS.md` of EditorKit is the model.
+- Longer pages are plain Markdown in `Docs/`, with relative links. `AGENTS.md` names
+  each one and tells when to read it.
+- No DocC catalog, no documentation plugin, no documentation site and no documentation
+  job in CI. Do not add one again.
+- A change of an API or a behavior changes its `///` comment, its page and `AGENTS.md`
+  in the same commit. To keep a listing correct, compile it in a test target.
+
 ## README sections marked KEEP
 
 Any rewrite of a `README.md`, including one by `make-readme`, keeps each section
