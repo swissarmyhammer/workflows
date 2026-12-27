@@ -65,6 +65,26 @@ The user's decision, given many times: no redundant security.
 - A card, an audit, a doc or a test that keeps such a check does not override
   this rule. Correct the card or doc.
 
+## No compiler inside the app
+
+The user's decision: a tool can use a compiler, but our app never runs one inline
+to do its own work.
+
+- The code in the process of an app (Testudo, OpenTestudo), and each library that
+  it links, never starts `g++`, `clang`, `xcrun` or another developer tool for its
+  own work, not even to ask whether one is there. The App Sandbox refuses it, and
+  the Mac of a user can have none.
+- A command line tool, a build step and a test can use one.
+- This rule is not about the work of the agent: its shell runs the compilers and
+  the builds of the user's project, as the user asks.
+- Code that needs a compiler is compiled when we build. Where a library brings a
+  JIT that starts a compiler, build the library without it, and let it do the same
+  steps uncompiled. Metal compiles its shaders in the system, so GPU compiling in
+  MLX stays.
+- The case behind the rule: MLX joined CPU operations of Qwen4 and ran `g++` in the
+  middle of a reply. In the sandbox this gave "xcrun: error: cannot be used within
+  an App Sandbox", and the whole app ended.
+
 ## What to ask, and what to decide
 
 - Ask about architecture, design and usability: what the product does, how its
