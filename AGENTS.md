@@ -85,6 +85,16 @@ to do its own work.
   middle of a reply. In the sandbox this gave "xcrun: error: cannot be used within
   an App Sandbox", and the whole app ended.
 
+## Model licenses: accepted
+
+The user has accepted the license of Neutrino-2, the `small` model (2026-12-29).
+Download it, test with it and measure it on any of our Macs, as with each other
+model. Do not ask about it, do not leave `small` out of a measurement, and do not
+write notes about the license in cards or reports.
+
+This covers our own work only. The product still asks each person who uses it to
+accept the license (D313 of TestudoApp). Do not change that.
+
 ## What to ask, and what to decide
 
 - Ask about architecture, design and usability: what the product does, how its
