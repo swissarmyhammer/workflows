@@ -119,8 +119,8 @@ accept the license (D313 of TestudoApp). Do not change that.
 
 `bin/sah-build-remote` runs a build or test command of the package in the
 current folder on the remote build Mac, m5u1. `bin/sah-build` runs it on this
-Mac, in one of a few local build slots: a run takes the first slot that becomes free, in the
-order of arrival. Both are in git here. Never run a copy in `/tmp`: a
+Mac, when the Mac has room: the oldest run that waits starts when the load and the memory
+allow it, so there is no fixed number of runs. A run that waits says why. Both are in git here. Never run a copy in `/tmp`: a
 reboot or a clean of `/tmp` removes it.
 
 ```
