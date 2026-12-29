@@ -88,14 +88,12 @@ windowrun='^/bin/zsh [^ ]*sah-remote/bin/window-slot '
 yields_to_window() { [[ $slotcmd == slot && ${${1##*@}%%.*} == m5u1 ]] }
 # The second test: `slot` runs these words when it has a slot. Status 79 = "no slot here", as from `slot` itself.
 windowguard="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 79; fi; exec \"\$@\""
-# LOCAL BUSY: when the build queue of this Mac is long too (as many commands wait for sah-build as it has
-# slots), a long remote queue is NOT a reason to come here: the run joins the remote queue. (At 17:57 on
-# 2026-12-08 the long-queue rule sent each run here: 14 waited here while m3u1 was empty.)
-lslots=$(/usr/bin/sed -n 's/^  for i in \(.*\); do$/\1/p' $localbuild 2>/dev/null | /usr/bin/wc -w | /usr/bin/tr -d ' ')
+# LOCAL BUSY: when runs wait for sah-build on this Mac too, a long remote queue is NOT a reason to come here: the run
+# joins the remote queue. (At 17:57 on 2026-12-08 the long-queue rule sent each run here: 14 waited here while m3u1
+# was empty.)
 lall=$(/usr/bin/pgrep -f "^/bin/zsh ([^ ]*/)?sah-build( |\$)" | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 lheld=$(/usr/bin/pgrep -f '^/usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build' | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-localbusy=0
-if (( lslots > 0 && lall - lheld >= lslots )); then localbusy=1; fi
+localbusy=$(( lall > lheld ))
 # A window run that has the screen asks for a build slot for at most $slotwait seconds (status 79 = none came free). It
 # then gives the screen back and asks again; it keeps its place by its first time. Each other run waits in the line.
 queuedat=$(/bin/date +%s)

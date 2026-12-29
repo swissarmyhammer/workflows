@@ -1,10 +1,9 @@
 #!/bin/zsh
-# Runs a build or test command of the package in the current folder on THIS Mac, in one of a few
-# build slots, so that the sessions of all packages do not build at the same time.
+# Runs a build or test command of the package in the current folder on THIS Mac when the Mac has room for it, so that
+# the sessions of all packages do not overload it.
 # Use: <workflows>/bin/sah-build swift test --filter X
-# It waits for a free slot, runs the command there, shows its output, and ends with its exit status.
-# sah-build-remote (in the same folder) reads the slot list below (the `for i in ...; do` line) to count the slots,
-# and counts the holders by their `lockf` command line. Keep both shapes when you change this file.
+# It waits for its turn, runs the command, shows its output, and ends with its exit status.
+# sah-build-remote (in the same folder) counts the runs that work by their `lockf` command line. Keep that shape.
 # NEVER edit this file in place: zsh reads a script while it runs. Write a new file, then mv it over.
 # Restored 2026-12-14 by the coordinator: the file was gone from /tmp. In git since 2026-12-21 (^3v3x1qc).
 (( $# )) || { print -u2 "sah-build: give a command to run"; exit 64 }
@@ -32,36 +31,47 @@ for setting in submodule.recurse maintenance.autoDetach; do
   export "GIT_CONFIG_KEY_$gitsetting=$setting" "GIT_CONFIG_VALUE_$gitsetting=false"
   export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
 done
-# THE FIRST FREE SLOT, IN ARRIVAL ORDER (2026-12-22), as in `slot` of the remote Macs. Before, a run that found each
-# slot held waited for slot 1 only: one stalled run there held back six runs for 45 minutes while other slots were
-# free. Now each run has a ticket <locks>.wait.<time>.<pid>, and looks at all slots each 2 seconds. It takes a slot
-# only when fewer older runs wait than slots are free. The ticket goes away when the run gets its slot; the ticket of
-# a run that was ended is removed by the next run that looks.
-# TWO SLOTS (2026-12-26). One Swift build starts one compiler for each processor, and more than one group of them. Four
-# builds at a time gave a load of 162 on 18 processors: tests with a time limit of 60 or 120 seconds failed with no
-# fault, and ran again.
+# NO FIXED NUMBER OF RUNS (user decision, 2026-12-29). Four slots gave a load of 162 on 18 processors, and tests with a
+# time limit failed with no fault. Two slots left the Mac at a load of 4 while 16 runs waited, because most of a long
+# run is tests on one processor. So the Mac itself decides. The oldest run that waits starts when
+#   - no other run works, or
+#   - the load is less than the number of processors, the memory has no pressure, and the load already shows the run
+#     that started last: the system averages the load over one minute, so one minute after that start.
+# Each run has a ticket <locks>.queue.<time>.<pid>, which goes away when the run starts. The ticket of a run that was
+# ended is removed by the next run that looks.
 locks=${SAH_BUILD_LOCKS:-/tmp/swissarmyhammer-build}   # a test gives its own
-zmodload zsh/datetime
+processors=${SAH_BUILD_PROCESSORS:-$(/usr/sbin/sysctl -n hw.logicalcpu)}   # a test gives its own
+started=$locks.started
+zmodload zsh/datetime zsh/stat
 now=${EPOCHREALTIME/./}; now=${now[1,16]}
-ticket=$locks.wait.$now.$$
+ticket=$locks.queue.$now.$$
 : > $ticket || exit 70
 trap '/bin/rm -f $ticket' EXIT
-while true; do
-  older=0
-  for f in $locks.wait.*(N); do
+
+# Why this run cannot start now, in $reason; empty when it can start.
+look() {
+  local f p t older=0
+  for f in $locks.queue.*(N); do
     p=${f:e}; t=${${f%.*}:e}
     (( t < now || (t == now && p < $$) )) || continue
-    if [[ $(/bin/ps -o command= -p $p 2>/dev/null) == *sah-build* ]]; then older=$((older+1)); else /bin/rm -f $f 2>/dev/null; fi
+    if [[ $(/bin/ps -o command= -p $p 2>/dev/null) == *sah-build* ]]; then older=$((older+1)); else /bin/rm -f $f; fi
   done
-  # The words of this probe differ from the words of a holder (`-s -t 0`), which sah-build-remote counts.
-  free=0; for i in 1 2; do /usr/bin/lockf -t 0 -s $locks.$i /usr/bin/true 2>/dev/null && free=$((free+1)); done
-  if (( older >= free )); then /bin/sleep 2; continue; fi
-  for i in 1 2; do
-    /usr/bin/lockf -s -t 0 $locks.$i /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket \
-      /bin/sh $limiter sah-build ${now[1,10]} $limit "$@"
-    code=$?
-    # lockf gives 75 (EX_TEMPFAIL) when the slot is held. With no ticket the command ran, and 75 is its own status.
-    [[ $code -eq 75 && -e $ticket ]] || exit $code
-  done
-  /bin/sleep 2
-done
+  reason=""
+  if (( older )); then reason="$older older runs wait"; return; fi
+  /usr/bin/pgrep -qf "^/usr/bin/lockf -s -t 0 $locks" || return
+  local -a last load
+  zstat -A last +mtime $started 2>/dev/null
+  load=($(/usr/sbin/sysctl -n vm.loadavg))   # { 1 minute, 5 minutes, 15 minutes }
+  if (( EPOCHSECONDS - ${last[1]:-0} < 60 )); then reason="the load does not show the last run yet"
+  elif (( load[2] >= processors )); then reason="the load is $load[2] on $processors processors"
+  elif [[ $(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level) != 1 ]]; then reason="the memory is under pressure"
+  fi
+}
+
+look
+[[ -n $reason ]] && print -u2 "sah-build: this run waits: $reason"
+while [[ -n $reason ]]; do /bin/sleep 2; look; done
+: > $started
+/usr/bin/lockf -s -t 0 $locks.run.$$ /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket \
+  /bin/sh $limiter sah-build ${now[1,10]} $limit "$@"
+exit $?
