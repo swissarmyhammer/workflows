@@ -7,7 +7,7 @@
 # end-folder-runs) is in ~/sah-remote/bin of each remote Mac.
 # It copies the SOURCE of the current folder (not .build, not .git) to that Mac, runs the command there in
 # a remote build slot, shows its output, and ends with its exit status. The build folder stays on that Mac,
-# so the next run of the same folder is incremental. It uses NO local build slot and no local disk.
+# so the next run of the same folder is incremental. It uses no local disk.
 # LIMITS: only for a command whose result is its output and its exit status. A hosted (window) test or a UI
 # test (xcodebuild, ad hoc signed) runs ONLY with SAH_REMOTE_WINDOW=1, which gives one run at a time the screen.
 # NOT for: a command that writes a result file that you read after it; a test that needs the
@@ -88,12 +88,6 @@ windowrun='^/bin/zsh [^ ]*sah-remote/bin/window-slot '
 yields_to_window() { [[ $slotcmd == slot && ${${1##*@}%%.*} == m5u1 ]] }
 # The second test: `slot` runs these words when it has a slot. Status 79 = "no slot here", as from `slot` itself.
 windowguard="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 79; fi; exec \"\$@\""
-# LOCAL BUSY: when runs wait for sah-build on this Mac too, a long remote queue is NOT a reason to come here: the run
-# joins the remote queue. (At 17:57 on 2026-12-08 the long-queue rule sent each run here: 14 waited here while m3u1
-# was empty.)
-lall=$(/usr/bin/pgrep -f "^/bin/zsh ([^ ]*/)?sah-build( |\$)" | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-lheld=$(/usr/bin/pgrep -f '^/usr/bin/lockf -s -t 0 /tmp/swissarmyhammer-build' | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-localbusy=$(( lall > lheld ))
 # A window run that has the screen asks for a build slot for at most $slotwait seconds (status 79 = none came free). It
 # then gives the screen back and asks again; it keeps its place by its first time. Each other run waits in the line.
 queuedat=$(/bin/date +%s)
@@ -117,7 +111,7 @@ for host in $hosts; do
   cleanto=100
   citest="case \$(/bin/hostname -s | /usr/bin/tr A-Z a-z) in m3u1|mini-01) exit 69;; esac; "
   windowtest=""; yields_to_window $host && windowtest="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 72; fi; "
-  with_retry /usr/bin/ssh $sshopts $host "${citest}${windowtest}f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=15; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && { [ $localbusy = 1 ] || [ -n \"$maxwait\" ]; }; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge 15 ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
+  with_retry /usr/bin/ssh $sshopts $host "${citest}${windowtest}f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=15; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && [ -n \"$maxwait\" ]; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge 15 ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
   code=$?
   [[ $code -eq 0 ]] && break
   [[ $code -eq 69 ]] && refuse_ci

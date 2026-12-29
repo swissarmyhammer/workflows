@@ -1,15 +1,11 @@
 #!/bin/zsh
-# Runs a build or test command of the package in the current folder on THIS Mac when the Mac has room for it, so that
-# the sessions of all packages do not overload it.
+# Runs a build or test command of the package in the current folder on THIS Mac, at once.
 # Use: <workflows>/bin/sah-build swift test --filter X
-# It waits for its turn, runs the command, shows its output, and ends with its exit status.
-# sah-build-remote (in the same folder) counts the runs that work by their `lockf` command line. Keep that shape.
-# NEVER edit this file in place: zsh reads a script while it runs. Write a new file, then mv it over.
-# Restored 2026-12-14 by the coordinator: the file was gone from /tmp. In git since 2026-12-21 (^3v3x1qc).
+# It gives git the settings that SwiftPM needs, and a time limit when the caller asks for one.
+# NO LINE AND NO SLOTS (user decision, 2026-12-29): macOS shares the processors between the runs. A test that fails
+# because the Mac is busy is a bad test: take the timing out of the test.
 (( $# )) || { print -u2 "sah-build: give a command to run"; exit 64 }
-# SAH_BUILD_TIMEOUT=<seconds>: a limit that starts when the run GETS ITS SLOT, so the wait in the line does not count
-# (a `timeout` around sah-build counts it). At the limit the run ends with status 124. The file `sah-build-limit` beside
-# this one starts the command, writes the line "this run has its slot", and ends the run at the limit.
+# SAH_BUILD_TIMEOUT=<seconds>: at the limit, `sah-build-limit` beside this file ends the run, with status 124.
 limit=${SAH_BUILD_TIMEOUT:-0}
 [[ $limit == <-> ]] || { print -u2 "sah-build: SAH_BUILD_TIMEOUT is a number of seconds, not '$limit'"; exit 64 }
 limiter=${0:A:h}/sah-build-limit
@@ -31,47 +27,5 @@ for setting in submodule.recurse maintenance.autoDetach; do
   export "GIT_CONFIG_KEY_$gitsetting=$setting" "GIT_CONFIG_VALUE_$gitsetting=false"
   export GIT_CONFIG_COUNT=$(( gitsetting + 1 ))
 done
-# NO FIXED NUMBER OF RUNS (user decision, 2026-12-29). Four slots gave a load of 162 on 18 processors, and tests with a
-# time limit failed with no fault. Two slots left the Mac at a load of 4 while 16 runs waited, because most of a long
-# run is tests on one processor. So the Mac itself decides. The oldest run that waits starts when
-#   - no other run works, or
-#   - the load is less than the number of processors, the memory has no pressure, and the load already shows the run
-#     that started last: the system averages the load over one minute, so one minute after that start.
-# Each run has a ticket <locks>.queue.<time>.<pid>, which goes away when the run starts. The ticket of a run that was
-# ended is removed by the next run that looks.
-locks=${SAH_BUILD_LOCKS:-/tmp/swissarmyhammer-build}   # a test gives its own
-processors=${SAH_BUILD_PROCESSORS:-$(/usr/sbin/sysctl -n hw.logicalcpu)}   # a test gives its own
-started=$locks.started
-zmodload zsh/datetime zsh/stat
-now=${EPOCHREALTIME/./}; now=${now[1,16]}
-ticket=$locks.queue.$now.$$
-: > $ticket || exit 70
-trap '/bin/rm -f $ticket' EXIT
-
-# Why this run cannot start now, in $reason; empty when it can start.
-look() {
-  local f p t older=0
-  for f in $locks.queue.*(N); do
-    p=${f:e}; t=${${f%.*}:e}
-    (( t < now || (t == now && p < $$) )) || continue
-    if [[ $(/bin/ps -o command= -p $p 2>/dev/null) == *sah-build* ]]; then older=$((older+1)); else /bin/rm -f $f; fi
-  done
-  reason=""
-  if (( older )); then reason="$older older runs wait"; return; fi
-  /usr/bin/pgrep -qf "^/usr/bin/lockf -s -t 0 $locks" || return
-  local -a last load
-  zstat -A last +mtime $started 2>/dev/null
-  load=($(/usr/sbin/sysctl -n vm.loadavg))   # { 1 minute, 5 minutes, 15 minutes }
-  if (( EPOCHSECONDS - ${last[1]:-0} < 60 )); then reason="the load does not show the last run yet"
-  elif (( load[2] >= processors )); then reason="the load is $load[2] on $processors processors"
-  elif [[ $(/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level) != 1 ]]; then reason="the memory is under pressure"
-  fi
-}
-
-look
-[[ -n $reason ]] && print -u2 "sah-build: this run waits: $reason"
-while [[ -n $reason ]]; do /bin/sleep 2; look; done
-: > $started
-/usr/bin/lockf -s -t 0 $locks.run.$$ /bin/sh -c '/bin/rm -f "$1"; shift; exec "$@"' _ $ticket \
-  /bin/sh $limiter sah-build ${now[1,10]} $limit "$@"
-exit $?
+zmodload zsh/datetime
+exec /bin/sh $limiter sah-build $EPOCHSECONDS $limit "$@"
