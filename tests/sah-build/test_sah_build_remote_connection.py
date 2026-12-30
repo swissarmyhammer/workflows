@@ -118,26 +118,29 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn("LOW DISK", err)
         self.assertEqual(self.counts(), [1, 0, 0, 0])
 
-    def test_a_run_with_no_named_mac_goes_to_m5u1(self):
-        for kind in ({}, {"SAH_REMOTE_WINDOW": 1}, {"SAH_REMOTE_EXCLUSIVE": 1}):
-            with self.subTest(kind=kind):
-                (self.folder / "calls").unlink(missing_ok=True)
-                code, _, _ = self.run_remote(host=None, **kind)
-                self.assertEqual(code, 0)
-                self.assertEqual(self.calls, [f"{step} m5u1.local" for step in ("ask", "copy", "check", "run")])
+    def test_each_mac_has_its_account(self):
+        macs = {None: "runner@m3u1.local", "m3u1": "runner@m3u1.local", "M3U1.local.": "runner@m3u1.local",
+                "runner@m3u1.local": "runner@m3u1.local", "m5u1": "m5u1.local", "m5u1.local": "m5u1.local"}
+        for named, used in macs.items():
+            for kind in ({}, {"SAH_REMOTE_WINDOW": 1}, {"SAH_REMOTE_EXCLUSIVE": 1}):
+                with self.subTest(named=named, kind=kind):
+                    (self.folder / "calls").unlink(missing_ok=True)
+                    code, _, _ = self.run_remote(host=named, **kind)
+                    self.assertEqual(code, 0)
+                    self.assertEqual(self.calls, [f"{step} {used}" for step in ("ask", "copy", "check", "run")])
 
-    def test_a_ci_mac_is_refused_before_any_connection(self):
-        for host in ("runner@m3u1.local", "runner@mini-01.local", "m3u1", "M3U1.local.", "wballard@mini-01"):
+    def test_the_ci_mac_is_refused_before_any_connection(self):
+        for host in ("runner@mini-01.local", "mini-01", "MINI-01.local.", "wballard@mini-01"):
             for kind in ({}, {"SAH_REMOTE_WINDOW": 1}, {"SAH_REMOTE_EXCLUSIVE": 1}):
                 with self.subTest(host=host, kind=kind):
                     code, _, err = self.run_remote(host=host, **kind)
                     self.assertEqual((code, self.calls), (73, []))
-                    self.assertIn("This Mac is a CI runner. Our runs use m5u1 or this Mac (sah-build).", err)
+                    self.assertIn("mini-01 is for CI only", err)
 
     def test_a_ci_mac_with_an_unknown_name_is_refused_by_the_remote_test(self):
         code, _, err = self.run_remote(host="10.0.0.1", STATUS_ask=69)
         self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0]))
-        self.assertIn("This Mac is a CI runner", err)
+        self.assertIn("mini-01 is for CI only", err)
 
     def test_a_window_run_asks_again_when_no_slot_is_free(self):
         code, _, err = self.run_remote(SAH_REMOTE_WINDOW=1, NO_SLOT_run=2)
@@ -148,7 +151,7 @@ class ConnectionTests(unittest.TestCase):
     def test_a_normal_run_does_not_start_beside_a_window_run(self):
         code, _, err = self.run_remote(host=None, STATUS_ask=72)
         self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0]))
-        self.assertIn("a window run works or waits on m5u1.local", err)
+        self.assertIn("a window run works or waits on runner@m3u1.local", err)
 
 
 if __name__ == "__main__":

@@ -118,7 +118,7 @@ accept the license (D313 of TestudoApp). Do not change that.
 ## Remote runs
 
 `bin/sah-build-remote` runs a build or test command of the package in the
-current folder on the remote build Mac, m5u1. `bin/sah-build` runs it on this
+current folder on the remote build Mac, m3u1. `bin/sah-build` runs it on this
 Mac, at once: there is no line and there are no slots, because macOS
 shares the processors. Both are in git here. Never run a copy in `/tmp`: a
 reboot or a clean of `/tmp` removes it.
@@ -135,12 +135,16 @@ SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-syst
 - It runs the command through `~/sah-remote/bin/slot` (or `slot-all`,
   `window-slot`) and `~/sah-remote/bin/run-logged` of the remote Mac, and ends
   with the status of the command.
-- m3u1 and mini-01 are the CI runners: no run of ours uses them. A run goes to
-  `m5u1.local`. `SAH_REMOTE_HOST` with a name of a CI runner stops with exit 73.
-- A run without `SAH_REMOTE_WINDOW` does not start on m5u1 while a window run
+- A run goes to m3u1. The user keeps m5u1 for benchmarks: name it with
+  `SAH_REMOTE_HOST=m5u1.local` only when the user says that it is free.
+- The script knows the account of each Mac: `runner` on m3u1, your own on m5u1.
+  Name only the Mac.
+- m3u1 is also a CI runner, so a CI job can work there at the same time. mini-01
+  is for CI only: a run that names it stops with exit 73.
+- A run without `SAH_REMOTE_WINDOW` does not start on a Mac while a window run
   works or waits there: macOS checks each new test program and takes the key
   focus from the UI tests. It stops with exit 73: use `bin/sah-build` then. A run
-  that already works on m5u1 when a window run comes goes on.
+  that already works there when a window run comes goes on.
 - When the SSH connection fails before the command starts, the script tries the
   connection again, four times in all. It never starts the command a second time.
 - `SAH_BUILD_TIMEOUT=<seconds>`, for both scripts: a time limit that starts when
@@ -151,9 +155,10 @@ SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-syst
   and the status is 124.
 - `SAH_REMOTE_WINDOW=1`: a hosted window or UI test. The run waits in the window
   line of the Mac, so that only one run at a time uses the screen.
-- `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of m5u1 and runs alone.
+- `SAH_REMOTE_EXCLUSIVE=1`: the run takes each slot of the Mac, so no other
+  run of ours works beside it.
 - Exit 73: low disk on the remote Mac (below 10 GiB free, or below 15 GiB for a
-  new copy), a long queue on m5u1, a window run there, or a CI runner as the named
+  new copy), a long queue there, a window run there, or mini-01 as the named
   Mac. The message gives the cause. Exit 76: another remote run of the same
   folder is at work.
 - When the work ends, remove the remote copy by its exact path.
