@@ -184,6 +184,21 @@ user switching, Screen Sharing or Remote Desktop). To run its tests:
 python3 -I tests/ui-session-check/test_check_ui_session.py
 ```
 
+#### Settings of a Mac with a `screen` runner
+
+- The shortcut of Spotlight, Command-Space, is on for the runner user: System
+  Settings > Keyboard > Keyboard Shortcuts > Spotlight > Show Spotlight search.
+  The LaunchCheck leg of TestudoApp opens the Spotlight window with it. With the
+  shortcut off, that test fails with "Command-Space shows no window" (m3u1,
+  2026-12-30; mini-01 had it off too).
+
+  To read the setting, run this as the runner user. It is on when the output has
+  `"enabled":true`, or when the key 64 is not there, because on is the default:
+
+  ```sh
+  defaults export com.apple.symbolichotkeys - | plutil -extract AppleSymbolicHotKeys.64 json -o - -
+  ```
+
 ## Integration tests in shards
 
 Tests that hold a model on the GPU run one at a time in one process, and a long
