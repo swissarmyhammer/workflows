@@ -143,7 +143,8 @@ test may make: the record of an accepted licence is one. Set
 `integration-prepare` to the command that makes it. The integration job runs the
 command after the build and before the tests, so it can use a product that was
 just built. The command runs in each job, so it must be harmless when the state
-is there already.
+is there already. It can use the network, and its time limit is
+`resolve-timeout-minutes`.
 
 ```yaml
       integration-prepare: IntegrationTests/.build/debug/acp-agent profiles accept small
@@ -519,7 +520,7 @@ runs `swift test` with no selectors.
 | `integration-prepare` | string | `""` | One shell command that the integration job runs after the build and before the tests, for a state of the runner that the tests read. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
 | `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
-| `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step makes up to two attempts. The first has six tenths of this limit, so a fetch that stalls ends and leaves time for the second; the limit is for both together. |
+| `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step of `integration-prepare` has the same limit. The step makes up to two attempts. The first has six tenths of this limit, so a fetch that stalls ends and leaves time for the second; the limit is for both together. |
 | `build-timeout-minutes` | number | `40` | Time limit of each build step, in minutes. The slowest green build of the callers took 21 minutes. |
 | `dependency-mirrors` | string | `https://github.com/ggml-org/llama.cpp.git` | URLs of the large git repositories that each runner keeps one local copy of. Set to `''` to keep no copy. |
 | `integration-artifacts-path` | string | `""` | Path that the integration job uploads as an artifact after the tests. Setting this keeps the forensic files of a failed run. |

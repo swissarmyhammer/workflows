@@ -279,8 +279,9 @@ on:
           root after the build and before the tests, as the account of the
           runner (e.g. 'IntegrationTests/.build/debug/acp-agent profiles accept
           small'). Set this for a state of the runner that the tests read and
-          must not make themselves. The job stops when the command fails. Leave
-          empty to run no command.
+          must not make themselves. The job stops when the command fails or
+          needs more than resolve-timeout-minutes. Leave empty to run no
+          command.
         required: false
         type: string
         default: ""
@@ -762,6 +763,7 @@ jobs:
       # built.
       - name: Prepare the runner for the integration tests
         if: inputs.integration-prepare != ''
+        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
         run: ${{ inputs.integration-prepare }}
 
       - name: Run the selected integration tests
