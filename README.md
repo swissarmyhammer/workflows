@@ -34,7 +34,7 @@ jobs:
 | --- | --- |
 | `.github/workflows/swift-ci.yaml` | Build and test a Swift package: a unit job, an opt-in integration job, and one job for each example app. The tests run with Swift Testing's backtrace record for thrown errors off (`swift-error-backtraces: true` turns it on). |
 | `.github/workflows/ci.yaml` | Build, test, format and lint a Rust crate with cargo-nextest, rustfmt and clippy. |
-| `.github/actions/swift-test` | Run `swift test` with selectors, and fail a run that measured nothing. |
+| `.github/actions/swift-test` | Run `swift test` with selectors, and read the results from the event stream file of Swift Testing: a failed test, a run that did not end, a test target that did not run and a run that measured nothing fail. Its `check_swift_test_summaries.py` also serves a script of a package. |
 | `.github/actions/swift-dependencies` | Keep a local copy of the large git repositories on the runner, so git reads them from the disk for the rest of the job. |
 | `.github/actions/swift-sweep` | At the start and at the end of a job, end the SwiftPM processes that stayed in the workspace. |
 | `bin/sah-build-remote`, `bin/sah-build`, `bin/sah-build-limit` | Run a build or test command of a package on a remote build Mac, or on this Mac. The third file is the time limit of a run. See "Remote runs" in [AGENTS.md](AGENTS.md). |

@@ -535,8 +535,8 @@ jobs:
 
       # One step for each caller: with no test-* selector it is the plain
       # `swift test`. The action also fails the step when the selectors match
-      # no test, and when the log lost the summary line of a test run, which
-      # SwiftPM 6.4 can do under load while `swift test` exits 0.
+      # no test, when a test run did not end and when a test target did not
+      # run: `swift test` exits 0 for each of these.
       - name: Run tests
         timeout-minutes: ${{ inputs.test-timeout-minutes }}
         uses: swissarmyhammer/workflows/.github/actions/swift-test@main

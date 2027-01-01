@@ -261,40 +261,67 @@ job, use the action, so a selector that names a target which was renamed away
 fails the job. The examples jobs run a script of the caller.
 The action does not read a `swift test` in such a script.
 
-## `swift test` exits 0 when it loses a summary line
+## The results come from the event stream
 
-SwiftPM 6.4 reads the output of each test process in chunks of at most 4096
-bytes, and decodes each chunk by itself. When a chunk ends inside a multi-byte
-UTF-8 character, the decode fails and SwiftPM drops the chunk with no notice.
-A full chunk occurs when SwiftPM reads late, as on a runner under load. Swift
-Testing starts each line with a multi-byte symbol, so the cut often falls
-inside a character. Then the summary line of a run, or a failure, is not in
-the log, and `swift test` still exits 0.
+Neither the exit status nor the console of `swift test` tells the whole result:
 
-The `swift-test` action reads the log after the run, and fails the step when:
+- A test that calls `exit(0)` ends its test process in the middle of the run,
+  and `swift test` still exits 0.
+- SwiftPM 6.4 reads the output of each test process in chunks of at most 4096
+  bytes, and decodes each chunk by itself. When a chunk ends inside a
+  multi-byte UTF-8 character, SwiftPM drops it with no notice. This occurs when
+  SwiftPM reads late, as on a runner under load. Swift Testing starts each line
+  with a multi-byte symbol, so any line can be lost, a failure too. A lost line
+  does not mean that a test failed.
 
-- A test run that started has no summary line (Swift Testing:
-  `Test run started.` and `Test run with N tests ... passed|failed after`;
-  XCTest: `Test Suite 'All tests'` or `'Selected tests'` `started` and
-  `passed|failed`).
-- A summary line has no run that started.
-- With no `filter` and no `skip`: the count of runs of each test library is
-  not the count of test targets in the manifest. `swift test` starts one
-  XCTest process and one Swift Testing process for each test target. A loss
-  that takes the end of one run and the start of the next leaves the other
-  runs paired, so only this count shows it. The action reads the count with
-  `swift package --ignore-lock dump-package` before the run.
+The `swift-test` action therefore gives `swift test` the options
+`--event-stream-output-path` and `--event-stream-version 6.3`. Each test process
+writes its events to a file that SwiftPM does not decode, and SwiftPM joins the
+files. The step fails, and names the cause, when:
 
-With a `filter` or a `skip`, SwiftPM starts no Swift Testing process when the
-selectors match only XCTest tests, so the action checks only the pairs.
+- A test failed. The step names the test and its issue, also when the console
+  lost them.
+- A test run started and did not end. The step names the tests that were open.
+- A test target did not run. With no `filter` and no `skip`, each test target
+  of the manifest (`swift package --ignore-lock dump-package`) must have its
+  run. A target with no test has an empty run, which is correct: the step
+  prints its name.
+- No test ran, or there is no event stream.
+- `swift test` failed for another cause, such as an XCTest failure.
+
+With a `filter`, a `skip` or `shards`, a target can be missing, so the step
+checks only the runs that are there.
+
+XCTest writes no event stream. Its runs come from the console: each
+`Test Suite 'All tests'` or `'Selected tests'` that `started` must have
+`passed` or `failed`, and with no selector each test target must have one.
+XCTest prints only ASCII, which SwiftPM does not drop. Only an XCTest test that
+itself prints other characters can lose a line of its run. The step then fails,
+because nothing else tells how the run ended.
 
 The check is `.github/actions/swift-test/check_swift_test_summaries.py`. It
 needs only `python3`, which is on each macOS runner. Every repository that
-calls `swift-ci.yaml` or the action gets the check, with no script of its
-own. To run its tests:
+calls `swift-ci.yaml` or the action gets the check, with no script of its own.
+A script of a package that runs `swift test` on a Mac of ours uses the same
+file, not a copy:
+
+```sh
+swift package --ignore-lock dump-package > "$work/manifest.json"
+swift test --event-stream-output-path "$work/events.jsonl" --event-stream-version 6.3
+python3 -I ../workflows/.github/actions/swift-test/check_swift_test_summaries.py \
+  "$work/events.jsonl" --manifest "$work/manifest.json"
+```
+
+`--manifest` is for a run with no selector. `--console LOG` adds the check of
+XCTest, for a package that has such tests. With `--build-system native` there is
+one run for the whole package: the check then wants a Swift Testing test of each
+target, and `--console` does not fit.
+
+To run the tests of the check and of the action:
 
 ```sh
 python3 -I tests/swift-test-summaries/test_swift_test_summaries.py
+python3 -I tests/swift-test-summaries/test_action_results.py
 ```
 
 ## Thrown errors carry no backtrace
@@ -599,8 +626,10 @@ calling `swift-ci.yaml`.
 | `sample-after-minutes` | `"0"` | When above 0, a run still going after this many minutes is taken as hung: the step samples each test process whose working directory is inside `$GITHUB_WORKSPACE` into `$RUNNER_TEMP/test-hang-samples`, prints the call graphs, and kills those processes. |
 
 The action fails the step when `swift test` fails, when the selectors match no
-test, and when the log lost the summary line of a test run (see above). For a
-time limit, put `timeout-minutes` on the step that uses the action.
+test, and when the event stream shows a failed test, a run that did not end or a
+test target that did not run: see
+[The results come from the event stream](#the-results-come-from-the-event-stream).
+For a time limit, put `timeout-minutes` on the step that uses the action.
 
 ## The `swift-sweep` action
 

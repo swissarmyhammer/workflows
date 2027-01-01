@@ -1,9 +1,10 @@
 name: Swift test
 description: >
   Runs `swift test` with the given test-target selectors, and fails the step
-  when the selectors matched no test at all, or when the log lost the summary
-  line of a test run (SwiftPM 6.4 drops a chunk of test output that splits a
-  UTF-8 character, and `swift test` then exits 0 with a lost failure).
+  when a test failed, when a test run did not end, when a test target did not
+  run, or when the selectors matched no test at all. The results come from the
+  event stream file of Swift Testing, because SwiftPM 6.4 can lose lines of
+  the console on a busy Mac.
 
   Use this action directly from a repository that writes its own CI steps.
   The `swift-ci.yaml` reusable workflow in this repository calls the same
@@ -107,10 +108,11 @@ runs:
         # selector such as `*Tests` against the files in the directory, and
         # lets the loop split the input on spaces, tabs and newlines.
         set -f
-        args=()
+        package_args=()
         if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
-          args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
+          package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
         fi
+        args=(${package_args[@]+"${package_args[@]}"})
         for pattern in ${SWIFT_TEST_FILTER:-}; do args+=(--filter "$pattern"); done
         for pattern in ${SWIFT_TEST_SKIP:-}; do args+=(--skip "$pattern"); done
         set +f
@@ -134,24 +136,27 @@ runs:
         set -- ${args[@]+"${args[@]}"}
         if [ -z "$shards" ]; then echo "::group::swift test $*"; fi
 
-        # The count of test runs to expect: one run of each test library for
-        # each test target. Read it before the run, from the manifest only
-        # (`--ignore-lock`: no wait for the lock of the build folder). A run
-        # with selectors runs only some of the targets, so it has no count.
-        expected_runs=""
-        if [ -z "$shards" ] && [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
-          package_args=()
-          if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
-            package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
-          fi
-          expected_runs="$(swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package |
-            python3 -I -c 'import json, sys; print(sum(1 for target in json.load(sys.stdin)["targets"] if target["type"] == "test"))')"
-        fi
-
-        log="$(mktemp)"
+        # The console and the event stream of each run, and the manifest.
+        work="$(mktemp -d)"
         sampler=""
-        shard_logs="$(mktemp -d)"
-        trap 'rm -f "$log"; rm -rf "$shard_logs"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
+        trap 'rm -rf "$work"; if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi' EXIT
+
+        # SwiftPM 6.4 can drop any line of the console on a busy Mac, and a
+        # test that calls `exit(0)` leaves the status of `swift test` at 0.
+        # Each run therefore gives Swift Testing a file for its events, and
+        # check_swift_test_summaries.py takes the results from it. A fixed
+        # version, so a newer Swift does not change the records.
+        event_stream_version="6.3"
+        check="$GITHUB_ACTION_PATH/check_swift_test_summaries.py"
+
+        # The manifest names the test targets that must run. Read it before
+        # the run (`--ignore-lock`: no wait for the lock of the build folder).
+        # A run with selectors can leave out a target, so it has no list.
+        check_args=()
+        if [ -z "$shards" ] && [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
+          swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package > "$work/manifest.json"
+          check_args+=(--manifest "$work/manifest.json")
+        fi
 
         # With sample-after-minutes set, a run still going at that point is
         # hung: record the stacks of its test processes, print their call
@@ -190,31 +195,29 @@ runs:
         # The build is done, thus no shard writes into the build folder.
         run_shard() {
           local number="$1" kind="$2" status=0 start="$SECONDS"
-          local shard_log="$shard_logs/$number.log"
+          local shard_log="$work/$number.log" events="$work/$number.jsonl" may_be_empty=""
           shift 2
           echo "[shard $number] swift test $*"
-          swift test --skip-build --ignore-lock "$@" 2>&1 | tee "$shard_log" |
+          swift test --skip-build --ignore-lock \
+            --event-stream-output-path "$events" --event-stream-version "$event_stream_version" "$@" 2>&1 | tee "$shard_log" |
             LC_ALL=C awk -v prefix="[shard $number] " '{ print prefix $0; fflush() }' || status=$?
           # The message of `--ignore-lock` has no line end, so the warning can
           # follow it on the same line.
           if grep -qE '^(.*`--ignore-lock` has been passed)?(warning: |error: )?No matching test cases were run' "$shard_log"; then
             if [ "$kind" = "rest" ]; then
               echo "[shard $number] the lines of shards select every test: nothing is left for this shard"
+              may_be_empty="--may-be-empty"
             else
               echo "::error::shard $number (swift test $*) matched no test case: this shard measured nothing"
               status=1
             fi
           fi
-          python3 -I "$GITHUB_ACTION_PATH/check_swift_test_summaries.py" "$shard_log" || status=1
+          python3 -I "$check" "$events" --console "$shard_log" ${may_be_empty:+"$may_be_empty"} || status=1
           echo "[shard $number] ended with status $status after $((SECONDS - start)) s"
           return "$status"
         }
 
         if [ -n "$shards" ]; then
-          package_args=()
-          if [ -n "${SWIFT_TEST_PACKAGE_PATH:-}" ]; then
-            package_args+=(--package-path "$SWIFT_TEST_PACKAGE_PATH")
-          fi
           swift build ${package_args[@]+"${package_args[@]}"} --build-tests
 
           # One shard for each line, then the shard of the tests no line selects.
@@ -248,8 +251,13 @@ runs:
         fi
 
         # `pipefail` above is what carries a failure of `swift test` through
-        # `tee`.
-        swift test "$@" 2>&1 | tee "$log"
+        # `tee`. The checks below run after a failure too: the console can have
+        # lost the line that names it.
+        log="$work/console.log"
+        events="$work/events.jsonl"
+        status=0
+        swift test --event-stream-output-path "$events" --event-stream-version "$event_stream_version" "$@" 2>&1 |
+          tee "$log" || status=$?
         echo "::endgroup::"
 
         # `swift test` answers 0 when the selectors match no test at all: it
@@ -261,11 +269,7 @@ runs:
           exit 1
         fi
 
-        # SwiftPM 6.4 decodes each 4096-byte read of a test process by itself
-        # and drops a read that splits a UTF-8 character. Under load that can
-        # take the summary line of a run, and a failure with it, while
-        # `swift test` exits 0. Fail when a run in the log has no summary, or
-        # when the count of runs is not the count of test targets.
-        check_args=("$log")
-        if [ -n "$expected_runs" ]; then check_args+=(--expected-runs "$expected_runs"); fi
-        python3 -I "$GITHUB_ACTION_PATH/check_swift_test_summaries.py" "${check_args[@]}"
+        check_status=0
+        python3 -I "$check" "$events" --console "$log" ${check_args[@]+"${check_args[@]}"} || check_status=$?
+        if [ "$status" -ne 0 ]; then exit "$status"; fi
+        exit "$check_status"

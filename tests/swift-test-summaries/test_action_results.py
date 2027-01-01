@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Tests of the results that .github/actions/swift-test/action.yml gives for one `swift test`.
+
+Run: python3 -I tests/swift-test-summaries/test_action_results.py
+
+Each test runs the shell script of the action with a `swift` that prints a console, writes an
+event stream and exits with a status. The fixtures are recorded: see
+test_swift_test_summaries.py.
+"""
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+
+from action_support import fixture, manifest, run_action  # noqa: E402  (the path above must come first)
+
+TARGETS = ("SwiftOnlyTests", "MixedTests", "XCOnlyTests", "EmptyTests")
+# A status of a `swift test` that failed, unlike each status the action gives itself.
+FAILED_STATUS = 7
+SWIFT = """#!/bin/bash
+if [ "$1" = package ]; then cat "$MANIFEST"; exit; fi
+cat "$CONSOLE"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --event-stream-output-path ] && [ -e "$EVENTS" ]; then cat "$EVENTS" > "$2"; fi
+  shift
+done
+exit "$STATUS"
+"""
+# A test of FoundationModelsLlamaCpp has the text of the warning in its argument.
+TEXT_IN_A_TEST_NAME = """\
+◇ Test run started.
+◇ Test case passing 1 argument line → "if grep -q 'No matching test cases were run' "$log"; then" to "the script holds each required line" started.
+✔ Test run with 1 test in 1 suite passed after 0.001 seconds.
+"""
+
+
+class ActionResultTests(unittest.TestCase):
+    """The step is green only when the event stream and the status of `swift test` are."""
+
+    def run_step(self, events, console, status=0, **inputs):
+        """Run the script with a `swift test` that gives these results; ``None`` for
+        ``events`` writes no stream."""
+        with tempfile.TemporaryDirectory() as folder:
+            files = {"MANIFEST": manifest(*TARGETS), "CONSOLE": console, "EVENTS": events}
+            paths = {}
+            for name, text in files.items():
+                path = pathlib.Path(folder, name)
+                paths[name] = str(path)
+                if text is not None:
+                    path.write_text(text, encoding="utf-8")
+            return run_action(folder, SWIFT, STATUS=str(status), **paths, **inputs)
+
+    def test_a_green_run_with_a_cut_console_passes(self):
+        """The console lost each line of Swift Testing."""
+        console = "".join(
+            line for line in fixture("full-run.log").splitlines(keepends=True) if line.isascii()
+        )
+        result = self.run_step(fixture("full-run.jsonl"), console)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_run_cut_off_fails_with_a_whole_console(self):
+        result = self.run_step(fixture("exited-run.jsonl"), fixture("full-run.log"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SwiftOnlyTests.Carets/mayExit()", result.stderr)
+
+    def test_a_target_that_did_not_run_fails(self):
+        """The stream lacks the last process, whose run has a start and an end."""
+        records_of_last_process = 2
+        events = "".join(fixture("full-run.jsonl").splitlines(keepends=True)[:-records_of_last_process])
+        result = self.run_step(events, fixture("full-run.log"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("3 test runs started, 4 expected", result.stderr)
+
+    def test_an_xctest_run_cut_off_fails(self):
+        result = self.run_step(fixture("exited-xctest-run.jsonl"), fixture("exited-xctest-run.log"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("XCTest: ", result.stderr)
+
+    def test_no_event_stream_fails(self):
+        """A whole console does not stand in for the results."""
+        self.assertEqual(self.run_step(None, fixture("full-run.log")).returncode, 1)
+
+    def test_a_failed_test_is_named_when_the_console_lost_it(self):
+        result = self.run_step(fixture("failed-run.jsonl"), "", status=FAILED_STATUS)
+        self.assertEqual(result.returncode, FAILED_STATUS)
+        self.assertIn("SwiftOnlyTests.Carets/mayFail()", result.stderr)
+
+    def test_a_failed_swift_test_with_green_results_fails(self):
+        """`swift test` can fail for a cause that the results do not show, as an XCTest failure."""
+        result = self.run_step(fixture("full-run.jsonl"), fixture("full-run.log"), status=FAILED_STATUS)
+        self.assertEqual(result.returncode, FAILED_STATUS)
+
+    def test_a_selection_does_not_need_each_target(self):
+        for selection in ("SWIFT_TEST_FILTER", "SWIFT_TEST_SKIP"):
+            with self.subTest(selection=selection):
+                result = self.run_step(
+                    fixture("xctest-only-selection.jsonl"),
+                    fixture("xctest-only-selection.log"),
+                    **{selection: "Some"},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_selection_cut_off_fails(self):
+        result = self.run_step(fixture("exited-run.jsonl"), fixture("full-run.log"), SWIFT_TEST_FILTER="Some")
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_run_with_no_test_fails(self):
+        result = self.run_step(
+            fixture("no-match-selection.jsonl"), fixture("no-match-selection.log"), SWIFT_TEST_FILTER="Some"
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("matched no test case: this run measured nothing", result.stdout)
+
+    def test_a_test_with_the_text_of_the_warning_in_its_name_passes(self):
+        result = self.run_step(fixture("full-run.jsonl"), TEXT_IN_A_TEST_NAME, SWIFT_TEST_FILTER="Some")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

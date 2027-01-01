@@ -1,17 +1,31 @@
-Test Suite 'Selected tests' started at 2026-12-05 12:05:55.015.
-Test Suite 'BTests.xctest' started at 2026-12-05 12:05:55.016.
-Test Suite 'BTests.xctest' passed at 2026-12-05 12:05:55.016.
+Test Suite 'Selected tests' started at 2027-01-01 16:42:29.836.
+Test Suite 'XCOnlyTests.xctest' started at 2027-01-01 16:42:29.837.
+Test Suite 'XCOnlyCase' started at 2027-01-01 16:42:29.837.
+Test Case '-[XCOnlyTests.XCOnlyCase testFail]' started.
+Test Case '-[XCOnlyTests.XCOnlyCase testFail]' passed (0.001 seconds).
+Test Case '-[XCOnlyTests.XCOnlyCase testStop]' started.
+Test Case '-[XCOnlyTests.XCOnlyCase testStop]' passed (0.000 seconds).
+Test Suite 'XCOnlyCase' passed at 2027-01-01 16:42:29.839.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'XCOnlyTests.xctest' passed at 2027-01-01 16:42:29.839.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 16:42:29.839.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'Selected tests' started at 2027-01-01 16:42:29.975.
+Test Suite 'SwiftOnlyTests.xctest' started at 2027-01-01 16:42:29.977.
+Test Suite 'SwiftOnlyTests.xctest' passed at 2027-01-01 16:42:29.977.
 	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
-Test Suite 'Selected tests' passed at 2026-12-05 12:05:55.016.
-	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
-Test Suite 'Selected tests' started at 2026-12-05 12:05:55.065.
-Test Suite 'ATests.xctest' started at 2026-12-05 12:05:55.065.
-Test Suite 'AT' started at 2026-12-05 12:05:55.065.
-Test Case '-[ATests.AT testA]' started.
-Test Case '-[ATests.AT testA]' passed (0.000 seconds).
-Test Suite 'AT' passed at 2026-12-05 12:05:55.066.
-	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
-Test Suite 'ATests.xctest' passed at 2026-12-05 12:05:55.066.
-	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
-Test Suite 'Selected tests' passed at 2026-12-05 12:05:55.066.
-	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 16:42:29.977.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2027-01-01 16:42:30.126.
+Test Suite 'MixedTests.xctest' started at 2027-01-01 16:42:30.129.
+Test Suite 'MixedTests.xctest' passed at 2027-01-01 16:42:30.129.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 16:42:30.129.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds
+Test Suite 'Selected tests' started at 2027-01-01 16:42:30.262.
+Test Suite 'EmptyTests.xctest' started at 2027-01-01 16:42:30.264.
+Test Suite 'EmptyTests.xctest' passed at 2027-01-01 16:42:30.264.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 16:42:30.264.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
