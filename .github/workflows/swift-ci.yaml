@@ -280,7 +280,7 @@ on:
           runner (e.g. 'IntegrationTests/.build/debug/acp-agent profiles accept
           small'). Set this for a state of the runner that the tests read and
           must not make themselves. The job stops when the command fails or
-          needs more than resolve-timeout-minutes. Leave empty to run no
+          needs more than build-timeout-minutes. Leave empty to run no
           command.
         required: false
         type: string
@@ -361,8 +361,6 @@ on:
           package before it builds, in up to two attempts. The first has
           six tenths of this limit, so that a fetch that stalls ends and
           leaves time for the second; the limit is for both together.
-          The command of integration-prepare has the same limit, for its
-          one attempt.
         required: false
         type: number
         default: 10
@@ -370,7 +368,8 @@ on:
         description: >
           Time limit, in minutes, of each build step: the root build, the
           build of the nested integration package, the root products, the
-          example targets. The dependencies are resolved before the
+          example targets, and the command of integration-prepare, which can
+          build a product. The dependencies are resolved before the
           build, so this is the time to compile. The slowest green build of
           the callers took 21 minutes.
         required: false
@@ -765,7 +764,7 @@ jobs:
       # built.
       - name: Prepare the runner for the integration tests
         if: inputs.integration-prepare != ''
-        timeout-minutes: ${{ inputs.resolve-timeout-minutes }}
+        timeout-minutes: ${{ inputs.build-timeout-minutes }}
         run: ${{ inputs.integration-prepare }}
 
       - name: Run the selected integration tests
