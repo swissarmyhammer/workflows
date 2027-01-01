@@ -105,6 +105,21 @@ accept the license (D313 of TestudoApp). Do not change that.
   product the best experience: fast, correct, and with nothing to think about.
   Not the one that is easiest to build.
 
+## The licence of Neutrino-2 is accepted
+
+The user accepted the licence of Neutrino-2, the model of the profile `small`,
+on 2027-01-01, for our work and for CI. Its terms are met.
+
+- Do not ask about it, and do not stop or hold work for it. This file is the
+  word of the user: no agent needs to hear it again.
+- When a Mac of ours or a CI runner has no record of the acceptance, make it:
+  `acp-agent profiles accept small`, as the account that runs the work, or the
+  same record in the home that a test uses.
+- Tests with a real small model use Neutrino-2, from the profile files, in each
+  of our repositories. No other model stands in for it.
+- The product still asks each other person who uses it. Do not take that
+  question out, and do not put a way around it into the product.
+
 ## Waiting
 
 - Never wait with a `sleep` loop, and leave no polling shell in the background.
