@@ -136,6 +136,19 @@ jobs:
 The unit job needs no such input. Its `swift build --build-tests` at the root
 builds every product of the root manifest.
 
+### A suite that reads a state of the runner
+
+A test can read a state that belongs to the account of the runner, and that no
+test may make: the record of an accepted licence is one. Set
+`integration-prepare` to the command that makes it. The integration job runs the
+command after the build and before the tests, so it can use a product that was
+just built. The command runs in each job, so it must be harmless when the state
+is there already.
+
+```yaml
+      integration-prepare: IntegrationTests/.build/debug/acp-agent profiles accept small
+```
+
 ## A suite that needs a large runner
 
 The runners of the pool do not all have the same memory. A real-model suite
@@ -503,6 +516,7 @@ runs `swift test` with no selectors.
 | `integration-package-path` | string | `""` | Path to a nested integration package. Setting this runs the integration job. |
 | `integration-metallib-glob` | string | `""` | `find(1)` glob that finds a `default.metallib` to copy next to the `.xctest` bundles. |
 | `integration-root-products` | string | `""` | Names of products of the ROOT package that the integration job builds at the repository root, before the tests run. Set this for a suite that starts one of them as a subprocess. |
+| `integration-prepare` | string | `""` | One shell command that the integration job runs after the build and before the tests, for a state of the runner that the tests read. |
 | `integration-runs-on` | string | `'["self-hosted","macOS"]'` | JSON array of the runner labels the integration job asks for. Set it to send the job only to runners with a label of their own, such as `large-memory`. |
 | `job-timeout-minutes` | number | `180` | Time limit of the Build & test job and of the integration job, in minutes. A job that stops then frees the shared runner. |
 | `resolve-timeout-minutes` | number | `10` | Time limit of the step that runs `swift package resolve` for a package, in minutes. The step makes up to two attempts. The first has six tenths of this limit, so a fetch that stalls ends and leaves time for the second; the limit is for both together. |

@@ -273,6 +273,17 @@ on:
         required: false
         type: string
         default: ""
+      integration-prepare:
+        description: >
+          One shell command that the integration job runs at the repository
+          root after the build and before the tests, as the account of the
+          runner (e.g. 'IntegrationTests/.build/debug/acp-agent profiles accept
+          small'). Set this for a state of the runner that the tests read and
+          must not make themselves. The job stops when the command fails. Leave
+          empty to run no command.
+        required: false
+        type: string
+        default: ""
       integration-artifacts-path:
         description: >
           Path, relative to the repository root, to the forensic output of the
@@ -746,6 +757,12 @@ jobs:
             cp "$METALLIB" "$DEST/default.metallib"
             cp "$METALLIB" "$DEST/mlx.metallib"
           done
+
+      # The command of the caller can use each product that the steps above
+      # built.
+      - name: Prepare the runner for the integration tests
+        if: inputs.integration-prepare != ''
+        run: ${{ inputs.integration-prepare }}
 
       - name: Run the selected integration tests
         if: inputs.integration-gate-env == ''
