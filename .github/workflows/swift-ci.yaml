@@ -361,6 +361,8 @@ on:
           package before it builds, in up to two attempts. The first has
           six tenths of this limit, so that a fetch that stalls ends and
           leaves time for the second; the limit is for both together.
+          The command of integration-prepare has the same limit, for its
+          one attempt.
         required: false
         type: number
         default: 10
