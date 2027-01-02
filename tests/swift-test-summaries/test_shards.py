@@ -9,7 +9,6 @@ passes only when the shards run at the same time.
 """
 
 import pathlib
-import re
 import sys
 import tempfile
 import unittest
@@ -18,6 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
 from action_support import (  # noqa: E402  (the path above must come first)
+    EVENT_STREAM,
     TARGETS,
     fixture,
     manifest,
@@ -25,26 +25,30 @@ from action_support import (  # noqa: E402  (the path above must come first)
     without_last_process,
 )
 
-# The options that give each `swift test` its own event stream file.
-EVENT_STREAM = re.compile(r"--event-stream-output-path (\S+) --event-stream-version \S+ ")
 # `swift test` fails with FAIL in its arguments, matches no test with NONE, ends in the middle of
 # its tests with CUT and of its XCTest tests with XCTEST, and loses the run of one test target
-# with LOST. The text of the lock message has no line end, as in SwiftPM 6.4.4.
+# with LOST. With BROKEN it fails though its event stream is good, and with EMPTY it runs no test
+# and gives no warning. The text of the lock message has no line end, as in SwiftPM 6.4.4.
 SWIFT = r"""#!/bin/bash
 echo "$*" >> "$CALLS"
 if [ "$1" = package ]; then cat "$MANIFEST"; fi
 if [ "$1" != "test" ]; then exit 0; fi
 touch "$MEET/$$"
-while [ "$(ls "$MEET" | wc -l)" -lt "$SHARDS_EXPECTED" ]; do sleep 0.05; done
+while [ "$(ls "$MEET" | wc -l)" -lt "$SHARDS_EXPECTED" ]; do
+  if [ "$SECONDS" -gt 20 ]; then echo "the other shards did not start"; exit 1; fi
+  sleep 0.05
+done
 printf 'Another instance of SwiftPM is already running, but this will be ignored since `--ignore-lock` has been passed'
 stream="$(echo "$*" | sed -n "s/.*--event-stream-output-path \([^ ]*\).*/\1/p")"
 if [[ "$*" == *"$NO_MATCH"* ]]; then
   cat "$NO_MATCH_EVENTS" > "$stream"
-  echo "warning: No matching test cases were run"
+  echo "warning: No matching test cases were run" >&2
   exit 0
 fi
 echo "◇ Test run started."
 if [[ "$*" == *"--filter CUT"* ]]; then cat "$CUT_EVENTS" > "$stream"; exit 0; fi
+if [[ "$*" == *"--filter EMPTY"* ]]; then cat "$NO_MATCH_EVENTS" > "$stream"; exit 0; fi
+if [[ "$*" == *"--filter BROKEN"* ]]; then cat "$PASS_EVENTS" > "$stream"; exit 1; fi
 if [[ "$*" == *"--filter LOST"* ]]; then cat "$LOST_EVENTS" > "$stream"; exit 0; fi
 if [[ "$*" == *"--filter XCTEST"* ]]; then cat "$XCTEST_EVENTS" > "$stream"; cat "$XCTEST_CONSOLE"; exit 0; fi
 if [[ "$*" == *"--filter FAIL"* ]]; then cat "$FAIL_EVENTS" > "$stream"; exit 1; fi
@@ -161,6 +165,19 @@ class ShardsTests(unittest.TestCase):
         result, _ = self.run_action("One", expected=2, no_match="--skip One", no_match_events=events)
         self.assertEqual(result.returncode, 1)
         self.assertIn("these shards of 2 failed: 2\n", result.stdout)
+
+    def test_a_shard_that_fails_with_good_results_fails(self):
+        """`swift test` can fail for a cause that the results do not show."""
+        result, _ = self.run_action("BROKEN", expected=2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("these shards of 2 failed: 1\n", result.stdout)
+
+    def test_a_shard_with_no_test_and_no_warning_fails(self):
+        """SwiftPM can lose the warning, and only the shard of the rest can be empty."""
+        result, _ = self.run_action("EMPTY", expected=2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no test ran", result.stderr)
+        self.assertIn("these shards of 2 failed: 1\n", result.stdout)
 
     def test_shards_with_a_filter_stop(self):
         """`swift test` runs what any `--filter` selects, so a filter would add tests to each shard."""

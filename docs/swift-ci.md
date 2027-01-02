@@ -326,7 +326,10 @@ Add `--selected` for a run with a `--filter` or a `--skip`. `--console LOG` adds
 the check of XCTest, for a package that has such tests. With
 `--build-system native` there is one run for the whole package: the check then
 wants a Swift Testing test of each target, and `--console` does not fit. With a
-selector too, leave `--manifest` and `--selected` out.
+selector too, leave `--manifest` out and give `--selected` alone: the one run
+cannot tell which target the selector left out. Do not leave out both. An older
+checkout of this repository can have the check that read the console: it takes a
+lone path and can be green, but it refuses `--selected`.
 
 To run the tests of the check and of the action:
 

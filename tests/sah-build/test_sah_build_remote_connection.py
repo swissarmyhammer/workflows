@@ -38,6 +38,7 @@ count=$(/usr/bin/grep -c "^$step " "$STUB_FOLDER/calls")
 eval "fail=\${FAIL_$step:-0}; status=\${STATUS_$step:-0}"
 if [ "$count" -le "$fail" ]; then echo "Connection timed out during banner exchange" >&2; exit 255; fi
 if [ "$step" = run ]; then cat; echo "$all" | /usr/bin/grep -oE 'SAH_SWIFT_TEST_CHECK=[^ ]*' > "$STUB_FOLDER/check"; fi
+if [ "$step" = copy ]; then echo "$all" > "$STUB_FOLDER/copy"; fi
 if [ "$step" = tool ]; then echo "$all" > "$STUB_FOLDER/tool"; fi
 if [ "$step" = run ] && [ "$count" -le "${NO_SLOT_run:-0}" ]; then exit 79; fi
 exit "$status"
@@ -55,6 +56,7 @@ class ConnectionTests(unittest.TestCase):
         stub.write_text(STUB)
         stub.chmod(0o755)
         text = (BIN / "sah-build-remote").read_text()
+        self.stub = stub
         for old, new in (("/usr/bin/ssh", str(stub)), ("/usr/bin/rsync", str(stub)), ("sshpause=5", "sshpause=0")):
             self.assertIn(old, text)
             text = text.replace(old, new)
@@ -69,13 +71,13 @@ class ConnectionTests(unittest.TestCase):
         self.check.parent.mkdir(parents=True)
         self.check.write_text((ROOT / CHECK).read_text())
 
-    def run_remote(self, host="m5u1.local", given="", **plan):
+    def run_remote(self, host="m5u1.local", given="", script=None, **plan):
         env = {k: v for k, v in os.environ.items() if not k.startswith("SAH_")}
         env["STUB_FOLDER"] = str(self.folder)
         if host:
             env["SAH_REMOTE_HOST"] = host
         env.update({k: str(v) for k, v in plan.items()})
-        done = subprocess.run([self.script, "swift", "--version"], cwd=self.source, env=env, input=given,
+        done = subprocess.run([script or self.script, "swift", "--version"], cwd=self.source, env=env, input=given,
                               capture_output=True, text=True, timeout=60)
         calls = self.folder / "calls"
         self.calls = calls.read_text().splitlines() if calls.exists() else []
@@ -101,6 +103,29 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(host, "m5u1.local")
         given = (self.folder / "check").read_text().strip()
         self.assertEqual(given, f"SAH_SWIFT_TEST_CHECK=$HOME/{folder}{self.check.name}")
+
+    def test_each_copy_goes_through_the_one_connection(self):
+        """A copy with no options of its own would ask for a new connection, which can fail."""
+        self.run_remote()
+        for step in ("copy", "tool"):
+            with self.subTest(step=step):
+                copy = (self.folder / step).read_text()
+                self.assertTrue(copy.startswith(f"-a -e {self.stub} -o BatchMode=yes "), copy)
+                self.assertIn("-o ControlPath=", copy)
+
+    def test_a_link_to_the_script_finds_the_check(self):
+        """The folder of the link has no check beside it."""
+        link = self.folder / "link"
+        link.symlink_to(self.script)
+        code, _, err = self.run_remote(script=link)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.count("tool"), 1)
+
+    def test_a_check_that_cannot_be_copied_is_named(self):
+        """The command does not start: its test script would have no check."""
+        code, _, err = self.run_remote(STATUS_tool=23)
+        self.assertEqual((code, self.counts()), (74, [1, 1, 1, 0, 0]))
+        self.assertIn("the copy of check_swift_test_summaries.py to m5u1.local failed", err)
 
     def test_a_script_with_no_check_stops_before_any_connection(self):
         """A copy of the script outside its repository would give a run with no check."""

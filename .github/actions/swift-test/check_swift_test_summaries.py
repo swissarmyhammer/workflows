@@ -28,7 +28,7 @@ run, and the check then fails, because nothing else tells how that run ended.
 This is the one copy of the check: the ``swift-test`` action runs it, and a script of a package
 can run it too.
 
-Usage: check_swift_test_summaries.py EVENTS [--manifest MANIFEST [--selected]] [--console LOG]
+Usage: check_swift_test_summaries.py EVENTS [--manifest MANIFEST] [--selected] [--console LOG]
        [--may-be-empty]
 """
 

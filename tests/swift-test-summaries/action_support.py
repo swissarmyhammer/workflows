@@ -2,7 +2,10 @@
 it with a fake `swift`, and the event streams that the fake writes."""
 
 import json
+import os
 import pathlib
+import re
+import signal
 import subprocess
 import textwrap
 
@@ -14,6 +17,12 @@ FIXTURES = HERE / "fixtures"
 TARGETS = ("SwiftOnlyTests", "MixedTests", "XCOnlyTests", "EmptyTests")
 # The time limit of one run of the script, in seconds.
 LIMIT = 30
+# The options that the action gives to each `swift test` for its event stream: the path of the
+# file, and the one version of the records that the check reads.
+EVENT_STREAM = re.compile(r"--event-stream-output-path (\S+) --event-stream-version 6\.3 ?")
+# Names that the script uses for its own values. A job can have them in its environment, and the
+# script must not read them from there.
+OTHER_VALUES = {"package_args": "other", "may_be_empty": "--may-be-empty", "check_status": "9"}
 
 
 def fixture(name):
@@ -54,23 +63,38 @@ def action_script():
 def run_action(folder, swift, **environment):
     """Run the script of the action with the text ``swift`` as the program `swift`.
 
-    ``folder`` holds the program and is the temporary folder of the script. Return the
-    finished process."""
+    ``folder`` holds the program and is the temporary folder of the script. A Python that reads
+    its environment finds a `json` there that fails, so the check must run isolated from the
+    package under test. Return the finished process."""
+    modules = pathlib.Path(folder, "modules")
+    modules.mkdir()
+    (modules / "json.py").write_text("raise ImportError('a module of the package under test')\n")
     program = pathlib.Path(folder, "swift")
     program.write_text(swift, encoding="utf-8")
     program.chmod(0o755)
-    return subprocess.run(
+    process = subprocess.Popen(
         ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", action_script()],
-        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=LIMIT,
-        check=False,
+        start_new_session=True,
         env={
             "PATH": f"{folder}:/usr/bin:/bin:/usr/sbin",
             "TMPDIR": str(folder),
             "LC_ALL": "en_US.UTF-8",
             "GITHUB_ACTION_PATH": str(ACTION),
             "GITHUB_ACTIONS": "true",
+            "PYTHONPATH": str(modules),
+            **OTHER_VALUES,
             **environment,
         },
     )
+    try:
+        out, err = process.communicate(timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        # Each process of the script: one that stays would hold its output open.
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(process.args, process.returncode, out, err)

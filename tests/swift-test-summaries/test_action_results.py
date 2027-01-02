@@ -17,6 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
 from action_support import (  # noqa: E402  (the path above must come first)
+    EVENT_STREAM,
     TARGETS,
     fixture,
     manifest,
@@ -31,12 +32,26 @@ FAILED_STATUS = 7
 SWIFT = """#!/bin/bash
 echo "$*" >> "$CALLS"
 if [ "$1" = package ]; then cat "$MANIFEST"; exit; fi
-cat "$CONSOLE"
+# With a sampler: do not end before it waits, and do not wait for ever.
+until [ "${SWIFT_TEST_SAMPLE_AFTER_MINUTES:-0}" = 0 ] || [ -e "$SLEEPING" ] || [ "$SECONDS" -gt 20 ]; do
+  /bin/sleep 0.05
+done
+grep -v '^warning: ' "$CONSOLE"
+grep '^warning: ' "$CONSOLE" >&2
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --event-stream-output-path ] && [ -e "$EVENTS" ]; then cat "$EVENTS" > "$2"; fi
   shift
 done
 exit "$STATUS"
+"""
+# A `mktemp` whose folder the test knows.
+MKTEMP = """#!/bin/bash
+mkdir "$WORK" && echo "$WORK"
+"""
+# The `sleep` of the sampler: it ends soon, and holds no output of the step open.
+SLEEP = """#!/bin/bash
+touch "$SLEEPING"
+exec /bin/sleep 1 > /dev/null 2>&1
 """
 # A test of FoundationModelsLlamaCpp has the text of the warning in its argument.
 TEXT_IN_A_TEST_NAME = """\
@@ -46,6 +61,11 @@ TEXT_IN_A_TEST_NAME = """\
 """
 
 
+def without_xctest(console):
+    """Return ``console`` without the start and the end of each XCTest run."""
+    return "".join(line for line in console.splitlines(keepends=True) if "'All tests'" not in line)
+
+
 class ActionResultTests(unittest.TestCase):
     """The step is green only when the event stream and the status of `swift test` are."""
 
@@ -53,8 +73,18 @@ class ActionResultTests(unittest.TestCase):
         """Run the script with a `swift test` that gives these results; ``None`` for
         ``events`` writes no stream. ``self.calls`` then has the arguments of each `swift`."""
         with tempfile.TemporaryDirectory() as folder:
+            for name, text in (("mktemp", MKTEMP), ("sleep", SLEEP)):
+                program = pathlib.Path(folder, name)
+                program.write_text(text, encoding="utf-8")
+                program.chmod(0o755)
             files = {"MANIFEST": manifest(*TARGETS), "CONSOLE": console, "EVENTS": events}
-            paths = {}
+            work = pathlib.Path(folder, "work")
+            paths = {
+                "WORK": str(work),
+                "SLEEPING": str(pathlib.Path(folder, "sleeping")),
+                "RUNNER_TEMP": folder,
+                "GITHUB_WORKSPACE": folder,
+            }
             for name, text in files.items():
                 path = pathlib.Path(folder, name)
                 paths[name] = str(path)
@@ -63,7 +93,24 @@ class ActionResultTests(unittest.TestCase):
             calls = pathlib.Path(folder, "calls.txt")
             result = run_action(folder, SWIFT, STATUS=str(status), CALLS=str(calls), **paths, **inputs)
             self.calls = calls.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(work.exists(), "the step left its temporary folder")
+            self.assertFalse(pathlib.Path(folder, "test-hang-samples").exists(), "the step took a sample")
             return result
+
+    def test_a_full_run_gives_an_event_stream_file_and_names_a_target_with_no_test(self):
+        """A person sees which target has no test, for it can have lost its tests."""
+        result = self.run_step(fixture("full-run.jsonl"), fixture("full-run.log"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(self.calls[1], "^test " + EVENT_STREAM.pattern + "$")
+        self.assertIn("no Swift Testing test in the test targets XCOnlyTests, EmptyTests", result.stdout)
+
+    def test_a_run_that_ends_in_time_takes_no_sample(self):
+        """The sampler ends with the step: later it would kill the tests of another step."""
+        result = self.run_step(
+            fixture("full-run.jsonl"), fixture("full-run.log"), SWIFT_TEST_SAMPLE_AFTER_MINUTES="1"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("still running", result.stdout)
 
     def test_a_green_run_with_a_cut_console_passes(self):
         """The console lost each line of Swift Testing."""
@@ -121,6 +168,24 @@ class ActionResultTests(unittest.TestCase):
                     **{selection: "Some"},
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_selection_with_no_xctest_test_passes(self):
+        """SwiftPM then starts no XCTest run at all."""
+        for selection in SELECTIONS:
+            with self.subTest(selection=selection):
+                result = self.run_step(
+                    fixture("full-run.jsonl"), without_xctest(fixture("full-run.log")), **{selection: "Some"}
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_full_run_that_lost_each_xctest_run_fails(self):
+        """Only a selector can leave them out; a workflow gives an empty input as blank text."""
+        console = without_xctest(fixture("full-run.log"))
+        for inputs in ({}, *({selection: " \n"} for selection in SELECTIONS)):
+            with self.subTest(inputs=inputs):
+                result = self.run_step(fixture("full-run.jsonl"), console, **inputs)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("XCTest: 0 runs started, 4 expected", result.stderr)
 
     def test_a_target_that_did_not_run_fails_a_selection(self):
         """SwiftPM starts one run for each test target also with a filter or a skip."""

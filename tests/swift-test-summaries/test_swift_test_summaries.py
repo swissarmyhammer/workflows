@@ -301,6 +301,17 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_check(events, *arguments).returncode, 0)
         self.assertEqual(self.run_check(without_last_process(events), *arguments).returncode, 1)
 
+    def test_a_selection_needs_no_manifest(self):
+        """One native run for the package cannot tell what the selection left out."""
+        path = self.folder / "events.jsonl"
+        for name, status in (("full-run.jsonl", 0), ("failed-run.jsonl", 1)):
+            with self.subTest(name=name):
+                path.write_text(fixture(name), encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, "-I", str(CHECK), str(path), "--selected"], capture_output=True, check=False
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+
     def test_a_missing_stream_exits_1_with_a_message(self):
         """`swift test` ended before a test process wrote its events."""
         result = self.run_check(None)
