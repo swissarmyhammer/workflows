@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs a build or test command of the package in the current folder on a remote build Mac (m3u1, or m5u1 by its name),
+# Runs a build or test command of the package in the current folder on a remote build Mac (m3u1, or m5u1 or m5u2 by its name),
 # which has the same macOS, Xcode and Swift. Use: <workflows>/bin/sah-build-remote swift test --filter X
 # HOME OF THIS FILE (2026-12-21, ^3v3x1qc): bin/ of the workflows repository, in git. Before, it was only a file in
 # /tmp of each Mac, and a reboot or a clean of /tmp removed it. Run it from its checkout, or from a link to it:
@@ -27,13 +27,16 @@ check=${0:A:h:h}/.github/actions/swift-test/check_swift_test_summaries.py
 # THE MACS AND THEIR ACCOUNTS (2026-12-30, the user: "use m3u1", "you can connect as runner"). Each Mac has the account
 # whose session has the screen: a window test of another account finds no screen. A caller names only the Mac.
 # m3u1 is also a CI runner: a CI job can work there at the same time.
-typeset -A account=(m3u1 runner m5u1 '')
+typeset -A account=(m3u1 runner m5u1 '' m5u2 '')
+# THE DISK THAT A RUN LEAVES FREE, in GiB, where it is not 10 (2027-01-02). m5u2 also runs the benchmarks, and a task of
+# a benchmark needs 45 GiB.
+typeset -A freedisk=(m5u2 45)
 named=${SAH_REMOTE_HOST:-m3u1.local}
 mac=${${${(L)named}##*@}%%[.:]*}
 # NO RUN ON mini-01 (2026-12-23, the user: "i'm getting tired of you camping on ci"): it is for CI only. This test is for
 # each kind of run and has no override. A name that this Mac does not know (an address, an alias) meets the same test on
 # the remote Mac, before anything is written there.
-refuse_ci() { print -u2 "sah-build-remote: mini-01 is for CI only. Our runs use m3u1, m5u1 or this Mac (sah-build)."; exit 73 }
+refuse_ci() { print -u2 "sah-build-remote: mini-01 is for CI only. Our runs use m3u1, m5u1, m5u2 or this Mac (sah-build)."; exit 73 }
 [[ $mac == mini-01 ]] && refuse_ci
 if (( ${+account[$mac]} )); then
   named=$mac.local
@@ -74,10 +77,11 @@ with_retry() {
 # The copy leaves out .git; an EMPTY git repository is made there, so that a test that looks for the git root finds the folder.
 # A file busy.<pid> beside the copy marks a run that waits or runs there; the cleanup never removes a copy with one (newer than 3 hours).
 # LOW DISK on the remote Mac: below 15 GiB free (10 for a folder that exists; was 80), no NEW folder is made there (a folder that exists goes on).
+# A Mac in the table `freedisk` has its own line, and 5 GiB more for a new folder.
 # Exit 73 = "not on this Mac": the message says to run the command here, through sah-build (the file `sah-build` beside
 # this one). The file `source` names the local folder of each copy.
-# TWO remote Macs: m3u1.local (32 processors, 3 slots), which is the default, and m5u1.local (30 processors, 3 slots, a
-# small disk), which a run uses only when SAH_REMOTE_HOST names it.
+# THREE remote Macs: m3u1.local (32 processors, 3 slots), which is the default, m5u1.local (30 processors, 3 slots, a
+# small disk) and m5u2.local (3 slots), which a run uses only when SAH_REMOTE_HOST names it.
 # NO NORMAL RUN BESIDE A WINDOW RUN (2026-12-22, TestudoApp ^1mq4cbn). Gatekeeper (CoreServicesUIAgent)
 # checks each new test program and takes the key focus for some milliseconds: menus, the palette and the jump labels
 # of the app under test close, and its UI tests fail (22 times in one UI run). So a normal run does not start on a Mac
@@ -110,7 +114,7 @@ round=0; tookover=0; retry=0
 while true; do
 code=75; exclseen=0; windowseen=0
 for host in $hosts; do
-  mindisk=10   # 2026-12-19, user: "plenty of disk is free". The line is what one build copy needs (largest measured: 12 GiB).
+  mindisk=${freedisk[$mac]:-10}; newdisk=$((mindisk+5))   # 2026-12-19, user: "plenty of disk is free". The line is what one build copy needs (largest measured: 12 GiB).
   # v24 (2026-12-10): THE RUN THAT FINDS THE DISK LOW STARTS THE CLEANUP ITSELF (idle build copies, the oldest
   # first, up to $cleanto GiB free), one cleanup at a time (a lock; a second run does not wait for it), then
   # reads the disk again. Before, only the coordinator's sample started it; between two samples m5u1 fell from
@@ -121,7 +125,7 @@ for host in $hosts; do
   cleanto=100
   citest="case \$(/bin/hostname -s | /usr/bin/tr A-Z a-z) in mini-01) exit 69;; esac; "
   windowtest=""; yields_to_window && windowtest="if /usr/bin/pgrep -qf ${(qq)windowrun}; then exit 72; fi; "
-  with_retry /usr/bin/ssh $sshopts $host "${citest}${windowtest}f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=15; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && [ -n \"$maxwait\" ]; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge 15 ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
+  with_retry /usr/bin/ssh $sshopts $host "${citest}${windowtest}f=\$(df -g / | tail -1 | awk '{print \$4}'); n=$mindisk; [ -d ${(q)dest} ] || n=$newdisk; if [ \$f -lt \$n ]; then /usr/bin/touch -c sah-remote/$key 2>/dev/null; /usr/bin/lockf -s -t 0 /tmp/sah-remote-clean.lock \${SAH_CLEAN_CMD:-\$HOME/sah-remote/bin/clean} $cleanto >/dev/null 2>&1; f=\$(df -g / | tail -1 | awk '{print \$4}'); fi; [ \$f -ge $mindisk ] || exit 73; [ $skipexcl = 1 ] || { \$HOME/sah-remote/bin/held; h=\$?; if [ \$h = 78 ] && [ -n \"$maxwait\" ]; then h=0; fi; [ \$h = 0 ] || exit \$h; }; if [ -n \"\$(/usr/bin/find sah-remote/$key -maxdepth 1 -name 'busy.*' -mmin -180 -print -quit 2>/dev/null)\" ]; then exit 76; fi; if [ ! -d ${(q)dest} ]; then [ \$f -ge $newdisk ] || exit 73; [ $skipbuild = 0 ] || exit 71; echo 'sah-build-remote: a NEW copy on the remote Mac: no build is there yet (a run with --skip-build fails; build first)' >&2; fi; /bin/mkdir -p ${(q)dest} && print -r -- ${(q)src} > sah-remote/$key/source && { [ -e ${(q)dest}/.git ] || /usr/bin/git init -q ${(q)dest}; }"
   code=$?
   [[ $code -eq 0 ]] && break
   [[ $code -eq 69 ]] && refuse_ci
@@ -150,7 +154,7 @@ for host in $hosts; do
   fi
   if [[ $code -eq 76 ]]; then print -u2 "sah-build-remote: REFUSED: another remote run of THIS folder is at work on $host. One remote run for each folder at a time: a second copy would replace the source of the first run (KanbanViewKit, 2026-12-08). Wait for it, or use another worktree."; exit 76; fi
   if [[ $code -eq 71 ]]; then print -u2 "sah-build-remote: REFUSED: --skip-build, but this folder has no copy on $host yet (a new copy has no build). Run the command without --skip-build one time."; exit 71; fi
-  [[ $code -eq 73 ]] && print -u2 "sah-build-remote: LOW DISK on $host (below 15 GiB: no new folder there; below 10 GiB: no run there)"
+  [[ $code -eq 73 ]] && print -u2 "sah-build-remote: LOW DISK on $host (below $newdisk GiB: no new folder there; below $mindisk GiB: no run there)"
   [[ $code -ne 73 ]] && { print -u2 "sah-build-remote: no connection to $host"; code=75 }
 done
 if (( retry )); then retry=0; continue; fi

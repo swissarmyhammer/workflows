@@ -32,8 +32,9 @@ case "$all" in
   *" true") step=check ;;
   *) step=other ;;
 esac
-host=$(echo "$all" | /usr/bin/grep -oE '(runner@)?(m3u1|mini-01|m5u1)\.local' | /usr/bin/head -1)
+host=$(echo "$all" | /usr/bin/grep -oE '(runner@)?(m3u1|mini-01|m5u[12])\.local' | /usr/bin/head -1)
 echo "$step $host" >> "$STUB_FOLDER/calls"
+if [ "$step" = ask ]; then echo "$all" > "$STUB_FOLDER/ask"; fi
 count=$(/usr/bin/grep -c "^$step " "$STUB_FOLDER/calls")
 eval "fail=\${FAIL_$step:-0}; status=\${STATUS_$step:-0}"
 if [ "$count" -le "$fail" ]; then echo "Connection timed out during banner exchange" >&2; exit 255; fi
@@ -173,9 +174,21 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn("LOW DISK", err)
         self.assertEqual(self.counts(), [1, 0, 0, 0, 0])
 
+    def test_each_mac_has_its_disk_line(self):
+        for host, line, new_line in (("m3u1", 10, 15), ("m5u1", 10, 15), ("m5u2", 45, 50)):
+            with self.subTest(host=host):
+                _, _, err = self.run_remote(host=host, STATUS_ask=73)
+                self.assertIn(f"(below {new_line} GiB: no new folder there; below {line} GiB: no run there)", err)
+                ask = (self.folder / "ask").read_text()
+                self.assertIn(f"n={line}; ", ask)
+                self.assertIn(f"|| n={new_line}; ", ask)
+                self.assertIn(f"[ $f -ge {line} ] || exit 73", ask)
+                self.assertIn(f"[ $f -ge {new_line} ] || exit 73", ask)
+
     def test_each_mac_has_its_account(self):
         macs = {None: "runner@m3u1.local", "m3u1": "runner@m3u1.local", "M3U1.local.": "runner@m3u1.local",
-                "runner@m3u1.local": "runner@m3u1.local", "m5u1": "m5u1.local", "m5u1.local": "m5u1.local"}
+                "runner@m3u1.local": "runner@m3u1.local", "m5u1": "m5u1.local", "m5u1.local": "m5u1.local",
+                "m5u2": "m5u2.local", "M5U2.local": "m5u2.local"}
         for named, used in macs.items():
             for kind in ({}, {"SAH_REMOTE_WINDOW": 1}, {"SAH_REMOTE_EXCLUSIVE": 1}):
                 with self.subTest(named=named, kind=kind):
