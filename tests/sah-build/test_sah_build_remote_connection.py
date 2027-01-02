@@ -13,15 +13,22 @@ import subprocess
 import tempfile
 import unittest
 
-BIN = pathlib.Path(__file__).resolve().parents[2] / "bin"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BIN = ROOT / "bin"
+# The check of the test results, which the script sends to the remote Mac.
+CHECK = pathlib.Path(".github", "actions", "swift-test", "check_swift_test_summaries.py")
+# The steps of a run, in their order.
+STEPS = ("ask", "copy", "tool", "check", "run")
 
 STUB = r"""#!/bin/sh
+# A run also writes the path that it gives to the command for the check of the test results.
 # FAIL_<step>=<number>: so many calls of the step end with status 255, as from a connection that fails.
 all="$*"
 case "$all" in
   *run-logged*) step=run ;;
   *"df -g"*) step=ask ;;
   *--delete*) step=copy ;;
+  *check_swift_test_summaries.py*) step=tool ;;
   *" true") step=check ;;
   *) step=other ;;
 esac
@@ -30,7 +37,8 @@ echo "$step $host" >> "$STUB_FOLDER/calls"
 count=$(/usr/bin/grep -c "^$step " "$STUB_FOLDER/calls")
 eval "fail=\${FAIL_$step:-0}; status=\${STATUS_$step:-0}"
 if [ "$count" -le "$fail" ]; then echo "Connection timed out during banner exchange" >&2; exit 255; fi
-if [ "$step" = run ]; then cat; fi
+if [ "$step" = run ]; then cat; echo "$all" | /usr/bin/grep -oE 'SAH_SWIFT_TEST_CHECK=[^ ]*' > "$STUB_FOLDER/check"; fi
+if [ "$step" = tool ]; then echo "$all" > "$STUB_FOLDER/tool"; fi
 if [ "$step" = run ] && [ "$count" -le "${NO_SLOT_run:-0}" ]; then exit 79; fi
 exit "$status"
 """
@@ -50,11 +58,16 @@ class ConnectionTests(unittest.TestCase):
         for old, new in (("/usr/bin/ssh", str(stub)), ("/usr/bin/rsync", str(stub)), ("sshpause=5", "sshpause=0")):
             self.assertIn(old, text)
             text = text.replace(old, new)
-        self.script = self.folder / "sah-build-remote"
+        workflows = self.folder / "workflows"
+        (workflows / "bin").mkdir(parents=True)
+        self.script = workflows / "bin" / "sah-build-remote"
         self.script.write_text(text)
         self.script.chmod(0o755)
         for name in ("sah-build", "sah-build-limit"):
-            (self.folder / name).write_text((BIN / name).read_text())
+            (workflows / "bin" / name).write_text((BIN / name).read_text())
+        self.check = workflows / CHECK
+        self.check.parent.mkdir(parents=True)
+        self.check.write_text((ROOT / CHECK).read_text())
 
     def run_remote(self, host="m5u1.local", given="", **plan):
         env = {k: v for k, v in os.environ.items() if not k.startswith("SAH_")}
@@ -72,31 +85,48 @@ class ConnectionTests(unittest.TestCase):
         return sum(call.startswith(step + " ") for call in self.calls)
 
     def counts(self):
-        return [self.count(step) for step in ("ask", "copy", "check", "run")]
+        return [self.count(step) for step in STEPS]
 
     def test_a_good_connection_needs_one_try_for_each_step(self):
         code, out, err = self.run_remote(given="words")
         self.assertEqual((code, out, err), (0, "words", ""))
-        self.assertEqual(self.counts(), [1, 1, 1, 1])
+        self.assertEqual(self.counts(), [1, 1, 1, 1, 1])
+
+    def test_the_command_gets_the_path_of_the_check_that_was_sent(self):
+        """A test script of a package has no checkout of the workflows repository there."""
+        self.run_remote()
+        source, target = (self.folder / "tool").read_text().split()[-2:]
+        self.assertEqual(source, str(self.check.resolve()))
+        host, folder = target.split(":")
+        self.assertEqual(host, "m5u1.local")
+        given = (self.folder / "check").read_text().strip()
+        self.assertEqual(given, f"SAH_SWIFT_TEST_CHECK=$HOME/{folder}{self.check.name}")
+
+    def test_a_script_with_no_check_stops_before_any_connection(self):
+        """A copy of the script outside its repository would give a run with no check."""
+        self.check.unlink()
+        code, _, err = self.run_remote()
+        self.assertEqual((code, self.calls), (70, []))
+        self.assertIn("check_swift_test_summaries.py is missing", err)
 
     def test_a_connection_that_fails_two_times_is_tried_again(self):
-        for number, step in enumerate(("ask", "copy", "check")):
+        for number, step in enumerate(STEPS[:-1]):
             with self.subTest(step=step):
                 (self.folder / "calls").unlink(missing_ok=True)
                 code, _, err = self.run_remote(**{f"FAIL_{step}": 2})
                 self.assertEqual(code, 0)
-                expected = [1, 1, 1, 1]
+                expected = [1, 1, 1, 1, 1]
                 expected[number] = 3
                 self.assertEqual(self.counts(), expected)
                 self.assertIn("the SSH connection to m5u1.local failed (try 2 of 4)", err)
 
     def test_a_connection_that_always_fails_ends_after_the_limit(self):
-        for number, (step, status) in enumerate((("ask", 75), ("copy", 74), ("check", 75))):
+        for number, (step, status) in enumerate((("ask", 75), ("copy", 74), ("tool", 74), ("check", 75))):
             with self.subTest(step=step):
                 (self.folder / "calls").unlink(missing_ok=True)
                 code, _, err = self.run_remote(**{f"FAIL_{step}": 99})
                 self.assertEqual(code, status)
-                self.assertEqual(self.counts(), [1] * number + [4] + [0] * (3 - number))
+                self.assertEqual(self.counts(), [1] * number + [4] + [0] * (len(STEPS) - 1 - number))
                 self.assertIn("the SSH connection to m5u1.local failed 4 times", err)
 
     def test_the_command_runs_only_one_time(self):
@@ -105,18 +135,18 @@ class ConnectionTests(unittest.TestCase):
                 (self.folder / "calls").unlink(missing_ok=True)
                 code, _, _ = self.run_remote(STATUS_run=status)
                 self.assertEqual(code, status)
-                self.assertEqual(self.counts(), [1, 1, 1, 1])
+                self.assertEqual(self.counts(), [1, 1, 1, 1, 1])
 
     def test_a_copy_that_fails_for_a_different_reason_is_not_tried_again(self):
         code, _, _ = self.run_remote(STATUS_copy=23)
         self.assertEqual(code, 74)
-        self.assertEqual(self.counts(), [1, 1, 0, 0])
+        self.assertEqual(self.counts(), [1, 1, 0, 0, 0])
 
     def test_a_refusal_of_the_mac_is_not_tried_again(self):
         code, _, err = self.run_remote(STATUS_ask=73)
         self.assertEqual(code, 73)
         self.assertIn("LOW DISK", err)
-        self.assertEqual(self.counts(), [1, 0, 0, 0])
+        self.assertEqual(self.counts(), [1, 0, 0, 0, 0])
 
     def test_each_mac_has_its_account(self):
         macs = {None: "runner@m3u1.local", "m3u1": "runner@m3u1.local", "M3U1.local.": "runner@m3u1.local",
@@ -127,7 +157,7 @@ class ConnectionTests(unittest.TestCase):
                     (self.folder / "calls").unlink(missing_ok=True)
                     code, _, _ = self.run_remote(host=named, **kind)
                     self.assertEqual(code, 0)
-                    self.assertEqual(self.calls, [f"{step} {used}" for step in ("ask", "copy", "check", "run")])
+                    self.assertEqual(self.calls, [f"{step} {used}" for step in STEPS])
 
     def test_the_ci_mac_is_refused_before_any_connection(self):
         for host in ("runner@mini-01.local", "mini-01", "MINI-01.local.", "wballard@mini-01"):
@@ -139,18 +169,18 @@ class ConnectionTests(unittest.TestCase):
 
     def test_a_ci_mac_with_an_unknown_name_is_refused_by_the_remote_test(self):
         code, _, err = self.run_remote(host="10.0.0.1", STATUS_ask=69)
-        self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0]))
+        self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0, 0]))
         self.assertIn("mini-01 is for CI only", err)
 
     def test_a_window_run_asks_again_when_no_slot_is_free(self):
         code, _, err = self.run_remote(SAH_REMOTE_WINDOW=1, NO_SLOT_run=2)
         self.assertEqual(code, 0)
-        self.assertEqual(self.counts(), [3, 3, 3, 3])
+        self.assertEqual(self.counts(), [3, 3, 3, 3, 3])
         self.assertIn("it asks again (round 1)", err)
 
     def test_a_normal_run_does_not_start_beside_a_window_run(self):
         code, _, err = self.run_remote(host=None, STATUS_ask=72)
-        self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0]))
+        self.assertEqual((code, self.counts()), (73, [1, 0, 0, 0, 0]))
         self.assertIn("a window run works or waits on runner@m3u1.local", err)
 
 

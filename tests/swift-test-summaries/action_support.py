@@ -10,6 +10,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ACTION = HERE.parents[1] / ".github" / "actions" / "swift-test"
 CHECK = ACTION / "check_swift_test_summaries.py"
 FIXTURES = HERE / "fixtures"
+# The test targets of the package of the fixtures.
+TARGETS = ("SwiftOnlyTests", "MixedTests", "XCOnlyTests", "EmptyTests")
 # The time limit of one run of the script, in seconds.
 LIMIT = 30
 
@@ -17,6 +19,22 @@ LIMIT = 30
 def fixture(name):
     """Return the text of the recorded file ``name``."""
     return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def processes(events):
+    """Return the records of each test process in the text ``events``, each as one text. A
+    process that ran writes the end of its run last."""
+    parts = [[]]
+    for line in events.splitlines(keepends=True):
+        parts[-1].append(line)
+        if json.loads(line)["payload"]["kind"] == "runEnded":
+            parts.append([])
+    return ["".join(part) for part in parts if part]
+
+
+def without_last_process(events):
+    """Return ``events`` without the process that wrote last."""
+    return "".join(processes(events)[:-1])
 
 
 def manifest(*test_targets):

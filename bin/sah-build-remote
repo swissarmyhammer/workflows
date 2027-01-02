@@ -3,8 +3,8 @@
 # which has the same macOS, Xcode and Swift. Use: <workflows>/bin/sah-build-remote swift test --filter X
 # HOME OF THIS FILE (2026-12-21, ^3v3x1qc): bin/ of the workflows repository, in git. Before, it was only a file in
 # /tmp of each Mac, and a reboot or a clean of /tmp removed it. Run it from its checkout, or from a link to it:
-# it finds `sah-build` in its own folder. The remote half (slot, run-logged, window-slot, held, clean,
-# end-folder-runs) is in ~/sah-remote/bin of each remote Mac.
+# it finds `sah-build` in its own folder, and the check of the test results in its repository. The remote half (slot,
+# run-logged, window-slot, held, clean, end-folder-runs) is in ~/sah-remote/bin of each remote Mac.
 # It copies the SOURCE of the current folder (not .build, not .git) to that Mac, runs the command there in
 # a remote build slot, shows its output, and ends with its exit status. The build folder stays on that Mac,
 # so the next run of the same folder is incremental. It uses no local disk.
@@ -19,6 +19,11 @@
 limit=${SAH_BUILD_TIMEOUT:-0}
 [[ $limit == <-> ]] || { print -u2 "sah-build-remote: SAH_BUILD_TIMEOUT is a number of seconds, not '$limit'"; exit 64 }
 limiter=$(<${0:A:h}/sah-build-limit) || exit 70
+# THE CHECK OF THE TEST RESULTS (EditorKit ^tzxhppj): there is one copy of it, in this repository. A test script of a
+# package finds it beside its main checkout, which the remote Mac does not have. So it goes to the remote Mac beside the
+# copy of the package, and SAH_SWIFT_TEST_CHECK gives its path to the command.
+check=${0:A:h:h}/.github/actions/swift-test/check_swift_test_summaries.py
+[[ -r $check ]] || { print -u2 "sah-build-remote: $check is missing: run this script from a checkout of the workflows repository"; exit 70 }
 # THE MACS AND THEIR ACCOUNTS (2026-12-30, the user: "use m3u1", "you can connect as runner"). Each Mac has the account
 # whose session has the screen: a window test of another account finds no screen. A caller names only the Mac.
 # m3u1 is also a CI runner: a CI job can work there at the same time.
@@ -157,9 +162,11 @@ if [[ $code -eq 73 ]]; then print -u2 "sah-build-remote: run this command here t
 [[ $code -eq 0 ]] || exit 75
 # The logs of the sah server in .sah are left out: they are not source, and they grow to gigabytes (4.8 GB in
 # EditorKit on 2026-12-22, where twelve copies at one time took more than 16 minutes).
-with_retry /usr/bin/rsync -a --delete -e "/usr/bin/ssh ${sshopts[*]}" \
+rsync=(/usr/bin/rsync -a -e "/usr/bin/ssh ${sshopts[*]}")
+with_retry $rsync --delete \
   --exclude '/.sah/*.log' --exclude '/.build' --exclude '.build/' --exclude '/.git' --exclude '/.claude/worktrees' --exclude '/.ralph' --exclude '.code-context/' --exclude '*.db-shm' --exclude '*.db-wal' --exclude '/.kanban' --exclude '.swiftpm/xcode' --exclude 'DerivedData' \
   $src/ $host:$dest/ || { print -u2 "sah-build-remote: the copy to $host failed"; exit 74 }
+with_retry $rsync $check ${host}:sah-remote/$key/ || { print -u2 "sah-build-remote: the copy of ${check:t} to $host failed"; exit 74 }
 # FORWARDED VARIABLES: ssh sends only the command words, so a variable that the caller set HERE never reached
 # the remote run (ACPAgent, 2026-12-09: SWIFT_BACKTRACE was set on each gate run and did nothing there).
 # The variables SWIFT_BACKTRACE and SWT_* of the caller go to the remote command through `env`, before the slot and run-logged (so run-logged sees a caller's width and its `swift test` check still reads the command).
@@ -174,6 +181,7 @@ done
 # SwiftPM cache while SwiftPM copies from it, and SwiftPM then clones the package from the network.
 fwd+="GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=submodule.recurse GIT_CONFIG_VALUE_0=false "
 fwd+="GIT_CONFIG_KEY_1=maintenance.autoDetach GIT_CONFIG_VALUE_1=false "
+fwd+="SAH_SWIFT_TEST_CHECK=\$HOME/sah-remote/$key/${check:t} "
 fwdvars=$fwd
 # v35 (2026-12-16): the test for a wait limit quoted its value for this shell and not for the remote one, so a
 # window run (two limits, two words) failed it with '[: too many arguments' and was REFUSED with 'the queue is

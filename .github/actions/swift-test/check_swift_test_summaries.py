@@ -14,19 +14,22 @@ Neither the exit status nor the console of ``swift test`` can answer this:
 Swift Testing: the check reads the event stream (``--event-stream-output-path``), one JSON
 record on each line. Each test process writes its records to a file, and SwiftPM joins the
 files, one process after the other, so the stream is whole when the console is cut. The default
-build system has one process and one run for each test target, also for a target with no test;
-``--build-system native`` has one for the package. The ID of a test starts with the module of
-its target, so the records tell which targets ran.
+build system has one process and one run for each test target, also for a target with no test
+and for one that a ``--filter`` or a ``--skip`` leaves out; ``--build-system native`` has one
+for the package. The ID of a test starts with the module of its target, so the records tell
+which targets ran.
 
 XCTest writes no event stream, so with ``--console`` the check reads its runs from the console:
-each run that started has its summary, and each test target has its run. XCTest itself prints
-only ASCII, which SwiftPM never drops. Only an XCTest test that prints other characters can lose
-a line of its run, and the check then fails, because nothing else tells how that run ended.
+each run that started has its summary, and each test target has its run. Only when a selection
+holds no XCTest test does SwiftPM start no XCTest run. XCTest itself prints only ASCII, which
+SwiftPM never drops. Only an XCTest test that prints other characters can lose a line of its
+run, and the check then fails, because nothing else tells how that run ended.
 
 This is the one copy of the check: the ``swift-test`` action runs it, and a script of a package
 can run it too.
 
-Usage: check_swift_test_summaries.py EVENTS [--manifest MANIFEST] [--console LOG] [--may-be-empty]
+Usage: check_swift_test_summaries.py EVENTS [--manifest MANIFEST [--selected]] [--console LOG]
+       [--may-be-empty]
 """
 
 import argparse
@@ -157,27 +160,30 @@ def module_name(target):
     return re.sub(r"^(?=\d)|\W", "_", target)
 
 
-def check_targets(stream, targets, findings):
+def check_targets(stream, targets, selected, findings):
     """Add to ``findings`` each of the test ``targets`` that did not run.
 
-    ``None`` for ``targets`` is a selection, in which a target can be missing. A target with no
-    test in ``stream`` is correct only when each target had its run: then it has none."""
-    missing = [name for name in targets or () if module_name(name) not in stream.ran]
-    every_target_had_a_run = targets is not None and stream.runs == len(targets)
-    if targets is not None and not every_target_had_a_run and (missing or stream.runs > len(targets)):
-        findings.problems.append(f"{stream.runs} test runs started, {len(targets)} expected: one for each test target")
+    A target with no test in ``stream`` is correct only when each target had its run: then it
+    has none, or the run ``selected`` none of them. One run for more than one target is that of
+    the native build system, and then each target needs a test in it; a selection cannot tell."""
+    missing = [name for name in targets if module_name(name) not in stream.ran]
+    count = f"{stream.runs} test runs started, {len(targets)} expected: one for each test target"
+    if stream.runs == len(targets):
+        if missing and not selected:
+            findings.notes.append(f"no Swift Testing test in the test targets {', '.join(missing)}")
+    elif selected:
+        findings.problems.append(count)
+        findings.problems.append(f"the test targets with no test in the results: {', '.join(missing) or 'none'}")
+    elif missing or stream.runs > len(targets):
+        findings.problems.append(count)
         findings.problems += [f"no test of the test target {name} ran" for name in missing]
-    elif missing:
-        findings.notes.append(f"no Swift Testing test in the test targets {', '.join(missing)}")
-    findings.problems += [
-        f"the module {name} has tests, and none of them ran" for name in sorted(stream.planned - stream.ran)
-    ]
 
 
-def xctest_problems(console, expected_runs):
+def xctest_problems(console, expected_runs, selected):
     """Return one message for each fault of the XCTest runs in the text ``console``.
 
-    ``expected_runs`` is the count of runs that must have started, or ``None`` for any count."""
+    ``expected_runs`` is the count of runs that must have started, or ``None`` for any count.
+    With ``selected``, no run at all is correct too."""
     found = []
     run_is_open = False
     started = 0
@@ -193,22 +199,28 @@ def xctest_problems(console, expected_runs):
             run_is_open = False
     if run_is_open:
         found.append("XCTest: the last run printed no summary")
-    if expected_runs is not None and started != expected_runs:
+    no_xctest_selected = selected and started == 0
+    if expected_runs is not None and started != expected_runs and not no_xctest_selected:
         found.append(f"XCTest: {started} runs started, {expected_runs} expected")
     return found
 
 
-def check(lines, targets=None, console=None, may_be_empty=False):
+def check(lines, targets=None, console=None, selected=False, may_be_empty=False):
     """Return the ``Findings`` for the ``lines`` of an event stream.
 
-    ``targets`` are the names of the test targets that must have run, or ``None`` when the run
-    selected tests. ``console`` is the output of ``swift test``, or ``None`` for a package with
-    no XCTest test. ``may_be_empty`` allows a run with no test."""
+    ``targets`` are the names of the test targets that must have a run, or ``None`` when they are
+    not known. ``console`` is the output of ``swift test``, or ``None`` for a package with no
+    XCTest test. ``selected`` tells that the run selected tests, so a target can have none.
+    ``may_be_empty`` allows a run with no test."""
     stream = EventStream(lines)
     findings = Findings(problems=stream.problems)
-    check_targets(stream, targets, findings)
+    if targets is not None:
+        check_targets(stream, targets, selected, findings)
+    findings.problems += [
+        f"the module {name} has tests, and none of them ran" for name in sorted(stream.planned - stream.ran)
+    ]
     if console is not None:
-        findings.problems += xctest_problems(console, None if targets is None else len(targets))
+        findings.problems += xctest_problems(console, None if targets is None else len(targets), selected)
     if not (may_be_empty or stream.ran or XCTEST_EXECUTED.search(console or "")):
         findings.problems.append("no test ran")
     return findings
@@ -239,7 +251,10 @@ def main(arguments):
     parser = argparse.ArgumentParser(description="Check the results of a swift test.")
     parser.add_argument("events", type=pathlib.Path, help="the event stream file of swift test")
     parser.add_argument(
-        "--manifest", type=pathlib.Path, help="the output of dump-package, when each test target must run"
+        "--manifest", type=pathlib.Path, help="the output of dump-package: each test target in it must have its run"
+    )
+    parser.add_argument(
+        "--selected", action="store_true", help="the run had a filter or a skip, so a test target can have no test"
     )
     parser.add_argument("--console", type=pathlib.Path, help="the output of swift test, to check XCTest too")
     parser.add_argument("--may-be-empty", action="store_true", help="allow a run with no test")
@@ -249,7 +264,7 @@ def main(arguments):
     try:
         # Only a newline ends a record: a string in it can hold another line separator.
         with open(options.events, encoding="utf-8", errors="replace", newline="\n") as events:
-            findings = check(events, targets, console, options.may_be_empty)
+            findings = check(events, targets, console, options.selected, options.may_be_empty)
     except FileNotFoundError:
         findings = Findings(problems=[f"swift test wrote no event stream: {options.events} is missing"])
     for note in findings.notes:

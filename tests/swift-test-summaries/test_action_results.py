@@ -16,12 +16,20 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
-from action_support import fixture, manifest, run_action  # noqa: E402  (the path above must come first)
+from action_support import (  # noqa: E402  (the path above must come first)
+    TARGETS,
+    fixture,
+    manifest,
+    run_action,
+    without_last_process,
+)
 
-TARGETS = ("SwiftOnlyTests", "MixedTests", "XCOnlyTests", "EmptyTests")
+# The inputs that select tests, as the script gets them.
+SELECTIONS = ("SWIFT_TEST_FILTER", "SWIFT_TEST_SKIP")
 # A status of a `swift test` that failed, unlike each status the action gives itself.
 FAILED_STATUS = 7
 SWIFT = """#!/bin/bash
+echo "$*" >> "$CALLS"
 if [ "$1" = package ]; then cat "$MANIFEST"; exit; fi
 cat "$CONSOLE"
 while [ "$#" -gt 0 ]; do
@@ -43,7 +51,7 @@ class ActionResultTests(unittest.TestCase):
 
     def run_step(self, events, console, status=0, **inputs):
         """Run the script with a `swift test` that gives these results; ``None`` for
-        ``events`` writes no stream."""
+        ``events`` writes no stream. ``self.calls`` then has the arguments of each `swift`."""
         with tempfile.TemporaryDirectory() as folder:
             files = {"MANIFEST": manifest(*TARGETS), "CONSOLE": console, "EVENTS": events}
             paths = {}
@@ -52,7 +60,10 @@ class ActionResultTests(unittest.TestCase):
                 paths[name] = str(path)
                 if text is not None:
                     path.write_text(text, encoding="utf-8")
-            return run_action(folder, SWIFT, STATUS=str(status), **paths, **inputs)
+            calls = pathlib.Path(folder, "calls.txt")
+            result = run_action(folder, SWIFT, STATUS=str(status), CALLS=str(calls), **paths, **inputs)
+            self.calls = calls.read_text(encoding="utf-8").splitlines()
+            return result
 
     def test_a_green_run_with_a_cut_console_passes(self):
         """The console lost each line of Swift Testing."""
@@ -63,19 +74,24 @@ class ActionResultTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_run_cut_off_fails_with_a_whole_console(self):
+        """The console does not decide: the event stream shows a run with no end."""
         result = self.run_step(fixture("exited-run.jsonl"), fixture("full-run.log"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("SwiftOnlyTests.Carets/mayExit()", result.stderr)
 
     def test_a_target_that_did_not_run_fails(self):
-        """The stream lacks the last process, whose run has a start and an end."""
-        records_of_last_process = 2
-        events = "".join(fixture("full-run.jsonl").splitlines(keepends=True)[:-records_of_last_process])
-        result = self.run_step(events, fixture("full-run.log"))
+        """`swift test` exits 0 though the process of one test target wrote nothing."""
+        result = self.run_step(without_last_process(fixture("full-run.jsonl")), fixture("full-run.log"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("3 test runs started, 4 expected", result.stderr)
 
+    def test_the_targets_come_from_the_package_under_test(self):
+        """A nested package has other test targets than the root package."""
+        self.run_step(fixture("full-run.jsonl"), fixture("full-run.log"), SWIFT_TEST_PACKAGE_PATH="Nested")
+        self.assertEqual(self.calls[0], "package --package-path Nested --ignore-lock dump-package")
+
     def test_an_xctest_run_cut_off_fails(self):
+        """XCTest writes no event stream, so the action gives the console to the check too."""
         result = self.run_step(fixture("exited-xctest-run.jsonl"), fixture("exited-xctest-run.log"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("XCTest: ", result.stderr)
@@ -85,6 +101,7 @@ class ActionResultTests(unittest.TestCase):
         self.assertEqual(self.run_step(None, fixture("full-run.log")).returncode, 1)
 
     def test_a_failed_test_is_named_when_the_console_lost_it(self):
+        """A person must find the failure in the log of the job."""
         result = self.run_step(fixture("failed-run.jsonl"), "", status=FAILED_STATUS)
         self.assertEqual(result.returncode, FAILED_STATUS)
         self.assertIn("SwiftOnlyTests.Carets/mayFail()", result.stderr)
@@ -94,8 +111,9 @@ class ActionResultTests(unittest.TestCase):
         result = self.run_step(fixture("full-run.jsonl"), fixture("full-run.log"), status=FAILED_STATUS)
         self.assertEqual(result.returncode, FAILED_STATUS)
 
-    def test_a_selection_does_not_need_each_target(self):
-        for selection in ("SWIFT_TEST_FILTER", "SWIFT_TEST_SKIP"):
+    def test_a_selection_does_not_need_a_test_of_each_target(self):
+        """A target that the selection leaves out has a run with no test."""
+        for selection in SELECTIONS:
             with self.subTest(selection=selection):
                 result = self.run_step(
                     fixture("xctest-only-selection.jsonl"),
@@ -104,11 +122,25 @@ class ActionResultTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_target_that_did_not_run_fails_a_selection(self):
+        """SwiftPM starts one run for each test target also with a filter or a skip."""
+        for selection in SELECTIONS:
+            with self.subTest(selection=selection):
+                result = self.run_step(
+                    without_last_process(fixture("xctest-only-selection.jsonl")),
+                    fixture("xctest-only-selection.log"),
+                    **{selection: "Some"},
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("3 test runs started, 4 expected", result.stderr)
+
     def test_a_selection_cut_off_fails(self):
+        """A selector does not switch off the check of the runs."""
         result = self.run_step(fixture("exited-run.jsonl"), fixture("full-run.log"), SWIFT_TEST_FILTER="Some")
         self.assertEqual(result.returncode, 1)
 
     def test_a_run_with_no_test_fails(self):
+        """`swift test` exits 0 when the selectors match nothing, as after a target was renamed."""
         result = self.run_step(
             fixture("no-match-selection.jsonl"), fixture("no-match-selection.log"), SWIFT_TEST_FILTER="Some"
         )
@@ -116,6 +148,7 @@ class ActionResultTests(unittest.TestCase):
         self.assertIn("matched no test case: this run measured nothing", result.stdout)
 
     def test_a_test_with_the_text_of_the_warning_in_its_name_passes(self):
+        """Only a line that starts with the warning tells that no test matched."""
         result = self.run_step(fixture("full-run.jsonl"), TEXT_IN_A_TEST_NAME, SWIFT_TEST_FILTER="Some")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -149,14 +149,14 @@ runs:
         event_stream_version="6.3"
         check="$GITHUB_ACTION_PATH/check_swift_test_summaries.py"
 
-        # The manifest names the test targets that must run. Read it before
-        # the run (`--ignore-lock`: no wait for the lock of the build folder).
-        # A run with selectors can leave out a target, so it has no list.
-        check_args=()
-        if [ -z "$shards" ] && [ -z "${SWIFT_TEST_FILTER//[[:space:]]/}" ] && [ -z "${SWIFT_TEST_SKIP//[[:space:]]/}" ]; then
-          swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package > "$work/manifest.json"
-          check_args+=(--manifest "$work/manifest.json")
-        fi
+        # The manifest names the test targets, each of which must have its
+        # run. Read it before the run (`--ignore-lock`: no wait for the lock of
+        # the build folder). SwiftPM 6.4 starts one run for each test target
+        # also when the selectors leave it out; that run has no test.
+        swift package ${package_args[@]+"${package_args[@]}"} --ignore-lock dump-package > "$work/manifest.json"
+        check_args=(--manifest "$work/manifest.json")
+        selectors="$shards${SWIFT_TEST_FILTER:-}${SWIFT_TEST_SKIP:-}"
+        if [ -n "${selectors//[[:space:]]/}" ]; then check_args+=(--selected); fi
 
         # With sample-after-minutes set, a run still going at that point is
         # hung: record the stacks of its test processes, print their call
@@ -212,7 +212,7 @@ runs:
               status=1
             fi
           fi
-          python3 -I "$check" "$events" --console "$shard_log" ${may_be_empty:+"$may_be_empty"} || status=1
+          python3 -I "$check" "$events" --console "$shard_log" "${check_args[@]}" ${may_be_empty:+"$may_be_empty"} || status=1
           echo "[shard $number] ended with status $status after $((SECONDS - start)) s"
           return "$status"
         }
@@ -270,6 +270,6 @@ runs:
         fi
 
         check_status=0
-        python3 -I "$check" "$events" --console "$log" ${check_args[@]+"${check_args[@]}"} || check_status=$?
+        python3 -I "$check" "$events" --console "$log" "${check_args[@]}" || check_status=$?
         if [ "$status" -ne 0 ]; then exit "$status"; fi
         exit "$check_status"

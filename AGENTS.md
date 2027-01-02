@@ -154,6 +154,11 @@ SAH_BUILD_TIMEOUT=3000 ../workflows/bin/sah-build-remote swift test --build-syst
   works or waits there: macOS checks each new test program and takes the key
   focus from the UI tests. It stops with exit 73: use `bin/sah-build` then. A run
   that already works there when a window run comes goes on.
+- The script also copies `check_swift_test_summaries.py`, the check of the test
+  results, beside that folder, and gives its path to the command in
+  `SAH_SWIFT_TEST_CHECK`. So a test script of a package works there with no
+  checkout of this repository:
+  [docs/swift-ci.md](docs/swift-ci.md#the-results-come-from-the-event-stream).
 - When the SSH connection fails before the command starts, the script tries the
   connection again, four times in all. It never starts the command a second time.
 - `SAH_BUILD_TIMEOUT=<seconds>`, for both scripts: a time limit that starts when

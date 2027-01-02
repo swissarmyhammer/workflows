@@ -15,6 +15,7 @@ MixedTests (one test of each library), XCOnlyTests (two XCTest tests) and EmptyT
 - `exited-xctest-run`: an XCTest test called `exit(0)`, and `swift test` exited 0.
 - `xctest-only-selection`: `--filter XCOnlyTests`.
 - `no-match-selection`: a `--filter` that matches no test.
+- `disabled-target`: a second package, in which each test of OffTests is disabled.
 """
 
 import importlib.util
@@ -29,26 +30,27 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 # Write no __pycache__ beside the check, in this repository or in a runner's copy of the action.
 sys.dont_write_bytecode = True
 
-from action_support import CHECK, fixture, manifest  # noqa: E402  (the path above must come first)
+from action_support import (  # noqa: E402  (the path above must come first)
+    CHECK,
+    TARGETS,
+    fixture,
+    manifest,
+    processes,
+    without_last_process,
+)
 
 spec = importlib.util.spec_from_file_location("check_swift_test_summaries", CHECK)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
-TARGETS = ("SwiftOnlyTests", "MixedTests", "XCOnlyTests", "EmptyTests")
 FAILED_TEST = "SwiftOnlyTests.Carets/mayFail()"
 EXITED_TEST = "SwiftOnlyTests.Carets/mayExit()"
-
-
-def processes(events):
-    """Return the records of each test process in the text ``events``, each as one text. A
-    process that ran writes the end of its run last."""
-    parts = [[]]
-    for line in events.splitlines(keepends=True):
-        parts[-1].append(line)
-        if json.loads(line)["payload"]["kind"] == "runEnded":
-            parts.append([])
-    return ["".join(part) for part in parts if part]
+# The lines that XCTest prints for a run with no test.
+EMPTY_XCTEST_RUN = """\
+Test Suite 'Selected tests' started at 2027-01-01 16:40:33.170.
+Test Suite 'Selected tests' passed at 2027-01-01 16:40:33.178.
+\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+"""
 
 
 def without_process_of(target, events):
@@ -100,6 +102,15 @@ class EventStreamTests(unittest.TestCase):
         """Only the tests that can have stopped the run are named."""
         self.assertNotIn("MixedTests", "\n".join(problems(fixture("exited-run.jsonl"), TARGETS)))
 
+    def test_a_second_run_cut_off_names_only_its_own_tests(self):
+        """The tests that were open in the first run cannot have stopped the second."""
+        other_run = fixture("exited-run.jsonl").replace("SwiftOnlyTests", "OtherTests")
+        found = problems(fixture("exited-run.jsonl") + other_run)
+        self.assertEqual(len(found), 2)
+        self.assertIn(EXITED_TEST, found[0])
+        self.assertIn("OtherTests", found[1])
+        self.assertNotIn("SwiftOnlyTests", found[1])
+
     def test_a_last_run_cut_off_fails(self):
         """No other run follows."""
         events = fixture("full-run.jsonl")
@@ -129,8 +140,13 @@ class EventStreamTests(unittest.TestCase):
         self.assertIn("MixedTests", "\n".join(problems(events)))
 
     def test_more_runs_than_targets_fail(self):
-        """A count that the package cannot give."""
-        self.assertTrue(problems(fixture("full-run.jsonl"), TARGETS[:3]))
+        """A count that the package cannot give, though each target ran."""
+        found = problems(fixture("full-run.jsonl"), ("SwiftOnlyTests", "MixedTests"))
+        self.assertEqual(found, ["4 test runs started, 2 expected: one for each test target"])
+
+    def test_a_target_whose_tests_are_all_disabled_passes(self):
+        """Its process ran, and each of its tests is skipped."""
+        self.assertEqual(problems(fixture("disabled-target.jsonl"), ("LiveTests", "OffTests")), [])
 
     def test_a_target_name_that_is_no_identifier_is_found(self):
         """A test ID has the module name: `Mixed-Tests` is the module `Mixed_Tests`."""
@@ -161,6 +177,34 @@ class EventStreamTests(unittest.TestCase):
         self.assertIn("XCOnlyTests, EmptyTests", found[0])
 
 
+class SelectionTests(unittest.TestCase):
+    """A run with a filter or a skip: SwiftPM starts one run for each test target also then."""
+
+    def test_a_target_that_the_selection_leaves_out_passes(self):
+        """It has a run with no test, and nothing to tell a person."""
+        events = fixture("xctest-only-selection.jsonl").splitlines()
+        found = check.check(events, TARGETS, fixture("xctest-only-selection.log"), selected=True)
+        self.assertEqual(found, check.Findings())
+
+    def test_a_lost_run_fails_and_the_targets_it_can_be_are_named(self):
+        """A test argument that calls `exit(0)` ends the process before its first record."""
+        events = without_process_of("MixedTests", fixture("full-run.jsonl"))
+        found = "\n".join(problems(events, TARGETS, selected=True))
+        self.assertIn("3 test runs started, 4 expected", found)
+        self.assertIn("MixedTests, XCOnlyTests, EmptyTests", found)
+        self.assertNotIn("SwiftOnlyTests", found)
+
+    def test_a_selection_with_no_xctest_test_passes(self):
+        """SwiftPM then starts no XCTest run at all."""
+        self.assertEqual(problems(fixture("full-run.jsonl"), TARGETS, "", selected=True), [])
+
+    def test_a_lost_xctest_run_fails(self):
+        """When one XCTest test is selected, SwiftPM starts an XCTest run for each test target."""
+        console = EMPTY_XCTEST_RUN * (len(TARGETS) - 1)
+        found = problems(fixture("full-run.jsonl"), TARGETS, console, selected=True)
+        self.assertEqual(found, ["XCTest: 3 runs started, 4 expected"])
+
+
 class ConsoleTests(unittest.TestCase):
     """The console is read for XCTest only, which writes no event stream."""
 
@@ -175,6 +219,23 @@ class ConsoleTests(unittest.TestCase):
         """`swift test` exits 0 for an XCTest test that calls `exit(0)`."""
         found = problems(fixture("exited-xctest-run.jsonl"), TARGETS, fixture("exited-xctest-run.log"))
         self.assertTrue(any(message.startswith("XCTest:") for message in found), found)
+
+    def test_a_last_xctest_run_cut_off_fails(self):
+        """No other run follows, and no list of targets tells how many must."""
+        console, _, _ = fixture("full-run.log").rpartition("Test Suite 'All tests' passed at ")
+        self.assertEqual(
+            problems(fixture("full-run.jsonl"), console=console), ["XCTest: the last run printed no summary"]
+        )
+
+    def test_a_summary_of_an_xctest_run_with_no_start_fails(self):
+        """The console is then not whole."""
+        found = problems(fixture("full-run.jsonl"), console=EMPTY_XCTEST_RUN.partition("\n")[2])
+        self.assertEqual(found, ["XCTest: line 1: a summary of a run that did not start"])
+
+    def test_xctest_runs_with_no_test_do_not_count_as_a_test(self):
+        """Each run has its summary, and nothing was measured."""
+        found = problems(fixture("no-match-selection.jsonl"), console=EMPTY_XCTEST_RUN * len(TARGETS))
+        self.assertEqual(found, ["no test ran"])
 
     def test_a_missing_xctest_run_fails(self):
         """One run for each test target, also for a target with no XCTest test."""
@@ -200,24 +261,27 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.folder = pathlib.Path(directory.name)
 
-    def run_check(self, events, environment=None):
-        """Run the check on the text ``events`` (``None`` for no file); return the process."""
+    def run_check(self, events, *options, environment=None):
+        """Run the check on the text ``events`` (``None`` for no file) with ``options``; return
+        the process."""
         path = self.folder / "events.jsonl"
         if events is not None:
             path.write_text(events, encoding="utf-8")
         package = self.folder / "manifest.json"
         package.write_text(manifest(*TARGETS), encoding="utf-8")
         return subprocess.run(
-            [sys.executable, "-I", str(CHECK), str(path), "--manifest", str(package)],
+            [sys.executable, "-I", str(CHECK), str(path), "--manifest", str(package), *options],
             capture_output=True, text=True, env=environment or {}, check=False,
         )
 
     def test_good_results_exit_0(self):
+        """A caller goes by the exit status, and a good run prints no error."""
         result = self.run_check(fixture("full-run.jsonl"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
 
     def test_a_problem_exits_1_and_is_plain_text_outside_ci(self):
+        """On a Mac of ours, a person reads the line in a terminal."""
         result = self.run_check(fixture("failed-run.jsonl"))
         self.assertEqual(result.returncode, 1)
         self.assertTrue(result.stderr.startswith("check_swift_test_summaries: "), result.stderr)
@@ -225,10 +289,17 @@ class CommandTests(unittest.TestCase):
     def test_a_problem_is_an_error_annotation_of_one_line_in_ci(self):
         """GitHub ends an annotation at the end of its line."""
         events = fixture("failed-run.jsonl").replace("Expectation failed", r"100%\nExpectation failed")
-        result = self.run_check(events, {"GITHUB_ACTIONS": "true"})
+        result = self.run_check(events, environment={"GITHUB_ACTIONS": "true"})
         self.assertIn("100%25%0AExpectation failed", result.stderr)
         for line in result.stderr.splitlines():
             self.assertTrue(line.startswith("::error::"), line)
+
+    def test_a_lost_run_of_a_selection_exits_1(self):
+        """`--selected` keeps the count of the runs."""
+        events = fixture("xctest-only-selection.jsonl")
+        arguments = ("--selected", "--may-be-empty")
+        self.assertEqual(self.run_check(events, *arguments).returncode, 0)
+        self.assertEqual(self.run_check(without_last_process(events), *arguments).returncode, 1)
 
     def test_a_missing_stream_exits_1_with_a_message(self):
         """`swift test` ended before a test process wrote its events."""

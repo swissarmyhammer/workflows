@@ -282,19 +282,21 @@ files. The step fails, and names the cause, when:
 - A test failed. The step names the test and its issue, also when the console
   lost them.
 - A test run started and did not end. The step names the tests that were open.
-- A test target did not run. With no `filter` and no `skip`, each test target
-  of the manifest (`swift package --ignore-lock dump-package`) must have its
-  run. A target with no test has an empty run, which is correct: the step
-  prints its name.
+- A test target did not run. Each test target of the manifest
+  (`swift package --ignore-lock dump-package`) must have its run, also with a
+  `filter`, a `skip` or `shards`: SwiftPM 6.4 then starts a run with no test for
+  each target that the selectors leave out. With no selector, a target with no
+  test also has such an empty run, which is correct: the step prints its name.
 - No test ran, or there is no event stream.
 - `swift test` failed for another cause, such as an XCTest failure.
 
-With a `filter`, a `skip` or `shards`, a target can be missing, so the step
-checks only the runs that are there.
+With selectors, the results cannot tell which target lost its run. The step then
+names each target with no test in the results: the lost one is among them.
 
 XCTest writes no event stream. Its runs come from the console: each
 `Test Suite 'All tests'` or `'Selected tests'` that `started` must have
-`passed` or `failed`, and with no selector each test target must have one.
+`passed` or `failed`, and each test target must have one. Only when the
+selectors hold no XCTest test does SwiftPM start no XCTest run at all.
 XCTest prints only ASCII, which SwiftPM does not drop. Only an XCTest test that
 itself prints other characters can lose a line of its run. The step then fails,
 because nothing else tells how the run ended.
@@ -302,26 +304,36 @@ because nothing else tells how the run ended.
 The check is `.github/actions/swift-test/check_swift_test_summaries.py`. It
 needs only `python3`, which is on each macOS runner. Every repository that
 calls `swift-ci.yaml` or the action gets the check, with no script of its own.
-A script of a package that runs `swift test` on a Mac of ours uses the same
-file, not a copy:
+This file is the only copy. A script of a package that runs `swift test` on a
+Mac of ours uses it too:
+
+- It takes the path in the variable `SAH_SWIFT_TEST_CHECK` when that is set.
+  `bin/sah-build-remote` copies the check to the remote Mac and sets it there.
+- Else it finds the workflows repository beside the main checkout of the package.
+  `git rev-parse --git-common-dir` gives the main checkout, also from a worktree
+  in another folder.
+- When the file is not there, it stops with a message and a status that is not 0.
+
+`Scripts/swift-test.sh` of EditorKit is the model:
 
 ```sh
 swift package --ignore-lock dump-package > "$work/manifest.json"
 swift test --event-stream-output-path "$work/events.jsonl" --event-stream-version 6.3
-python3 -I ../workflows/.github/actions/swift-test/check_swift_test_summaries.py \
-  "$work/events.jsonl" --manifest "$work/manifest.json"
+python3 -I "$check" "$work/events.jsonl" --manifest "$work/manifest.json"
 ```
 
-`--manifest` is for a run with no selector. `--console LOG` adds the check of
-XCTest, for a package that has such tests. With `--build-system native` there is
-one run for the whole package: the check then wants a Swift Testing test of each
-target, and `--console` does not fit.
+Add `--selected` for a run with a `--filter` or a `--skip`. `--console LOG` adds
+the check of XCTest, for a package that has such tests. With
+`--build-system native` there is one run for the whole package: the check then
+wants a Swift Testing test of each target, and `--console` does not fit. With a
+selector too, leave `--manifest` and `--selected` out.
 
 To run the tests of the check and of the action:
 
 ```sh
 python3 -I tests/swift-test-summaries/test_swift_test_summaries.py
 python3 -I tests/swift-test-summaries/test_action_results.py
+python3 -I tests/swift-test-summaries/test_shards.py
 ```
 
 ## Thrown errors carry no backtrace
