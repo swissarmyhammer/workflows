@@ -32,8 +32,8 @@ FAILED_STATUS = 7
 SWIFT = """#!/bin/bash
 echo "$*" >> "$CALLS"
 if [ "$1" = package ]; then cat "$MANIFEST"; exit; fi
-# With a sampler: do not end before it waits, and do not wait for ever.
-until [ "${SWIFT_TEST_SAMPLE_AFTER_MINUTES:-0}" = 0 ] || [ -e "$SLEEPING" ] || [ "$SECONDS" -gt 20 ]; do
+# With a sampler: do not end before it waits.
+until [ "${SWIFT_TEST_SAMPLE_AFTER_MINUTES:-0}" = 0 ] || [ -e "$SLEEPING" ]; do
   /bin/sleep 0.05
 done
 grep -v '^warning: ' "$CONSOLE"
@@ -48,10 +48,14 @@ exit "$STATUS"
 MKTEMP = """#!/bin/bash
 mkdir "$WORK" && echo "$WORK"
 """
-# The `sleep` of the sampler: it ends soon, and holds no output of the step open.
+# The `sleep` of the sampler: it ends when the step has ended, and no time decides. The sampler is
+# its parent, and the parent of the sampler is the step: when the step ends, the sampler has
+# another parent or is gone. A sampler that still lives then works on, and it holds the output of
+# the step open, so the test sees all that it does.
 SLEEP = """#!/bin/bash
+step="$(ps -o ppid= -p "$PPID")"
 touch "$SLEEPING"
-exec /bin/sleep 1 > /dev/null 2>&1
+while [ "$(ps -o ppid= -p "$PPID")" = "$step" ]; do /bin/sleep 0.05; done
 """
 # A test of FoundationModelsLlamaCpp has the text of the warning in its argument.
 TEXT_IN_A_TEST_NAME = """\

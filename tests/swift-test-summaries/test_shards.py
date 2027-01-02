@@ -34,10 +34,7 @@ echo "$*" >> "$CALLS"
 if [ "$1" = package ]; then cat "$MANIFEST"; fi
 if [ "$1" != "test" ]; then exit 0; fi
 touch "$MEET/$$"
-while [ "$(ls "$MEET" | wc -l)" -lt "$SHARDS_EXPECTED" ]; do
-  if [ "$SECONDS" -gt 20 ]; then echo "the other shards did not start"; exit 1; fi
-  sleep 0.05
-done
+while [ "$(ls "$MEET" | wc -l)" -lt "$SHARDS_EXPECTED" ]; do sleep 0.05; done
 printf 'Another instance of SwiftPM is already running, but this will be ignored since `--ignore-lock` has been passed'
 stream="$(echo "$*" | sed -n "s/.*--event-stream-output-path \([^ ]*\).*/\1/p")"
 if [[ "$*" == *"$NO_MATCH"* ]]; then
